@@ -124,7 +124,14 @@ impl App {
         let Some(v) = self.views.get(&id) else {
             return (Hit::Nowhere, None);
         };
-        let hit = cwin::hit(v.hwnd, x, y);
+        // Hit-test with our own state: `cwin::hit` would re-borrow the app
+        // state, which is already borrowed here, and fall back to `Body`.
+        let Some((style, state)) = self.hit_state_of(id) else {
+            return (Hit::Nowhere, None);
+        };
+        let (w, h) = cwin::window_size(v.hwnd);
+        let m = cwin::metrics(v.hwnd);
+        let hit = crate::container::geometry::hit_test(x, y, w, h, &m, &style, state);
         let part = match hit {
             Hit::Settings => Some(Part::Settings),
             Hit::Minimize => Some(Part::Minimize),

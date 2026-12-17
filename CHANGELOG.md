@@ -3,6 +3,16 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/),
 versionnement [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié]
+
+### Corrigé
+- Boutons ⚙ et minimiser sans effet au clic réel : le hit-test des boutons relisait
+  l'état de l'application alors qu'il était déjà emprunté et retombait sur « zone de
+  grille ». Le survol des boutons et le double-clic sur le titre d'un container
+  verrouillé étaient touchés aussi. Les tests d'automatisation appelaient les
+  actions directement et ne passaient pas par ce chemin ; ils envoient désormais de
+  vrais messages `WM_LBUTTONDOWN` / `WM_LBUTTONUP` à la fenêtre de test.
+
 ## [0.2.0] — 2026-12-17 — Functional Desktop Containers
 
 ### Ajouté
