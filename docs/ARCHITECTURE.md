@@ -1,32 +1,56 @@
 # NEST — Architecture et décisions techniques
 
-## Vue d'ensemble (V0.1.0)
+## Vue d'ensemble (V0.2.0)
 
 ```
 src/
-├── main.rs                 journalisation, instance unique, DPI per-monitor v2
-├── app.rs                  état applicatif, fenêtre principale cachée, tray, menus, hook
+├── main.rs                 journalisation, instance unique, DPI per-monitor v2, données
+├── storage.rs              containers.json versionné, écriture atomique, .bak, sauvegardes
+├── app/
+│   ├── mod.rs              état applicatif, fenêtre principale cachée, tray, menus, hook,
+│   │                       sauvegarde différée, chargement et réconciliation
+│   ├── view.rs             fenêtre ↔ container : rendu, survol, sélection, hit-test
+│   ├── drag.rs             glisser interne (capture), retour visuel, déploiement temporaire
+│   └── automation.rs       canal de test local (WM_COPYDATA, NEST_AUTOMATION=1 seulement)
 ├── container/
 │   ├── model.rs            modèle pur d'un container (rect, minimisé, verrouillé, grille)
-│   ├── grid.rs             GRID : dimensions validées, calcul de disposition (V0.2)
-│   ├── grid_picker.rs      GRID : machine à états du sélecteur 8 × 8 (V0.2)
-│   ├── slots.rs            occupation des cellules, prête pour la V0.3
+│   ├── style.rs            couleurs, opacité, bordure, rayon, ombre
+│   ├── item.rs             élément : cible, type, nom affiché, organisé
+│   ├── geometry.rs         barre de titre, boutons, hit-test (DPI)
+│   ├── grid.rs             GRID : dimensions validées, calcul de disposition
+│   ├── grid_picker.rs      GRID : machine à états et géométrie du sélecteur 8 × 8
+│   ├── slots.rs            occupation des cellules (déplacer, échanger, cases vides)
 │   ├── manager.rs          collection + ordre de superposition (pur, testé)
-│   └── window.rs           HWND natif : classe, hit-test, peinture, entrées
+│   └── window.rs           HWND natif en couches : classe, entrées, minuteries
+├── render/
+│   ├── surface.rs          DIB 32 bits + D2D DCRenderTarget + UpdateLayeredWindow
+│   └── draw.rs             container, cellules, icônes, libellés, sélecteur GRID
+├── ui/
+│   ├── settings.rs         panneau de personnalisation (contrôles Win32 natifs)
+│   ├── picker.rs           popup du sélecteur GRID
+│   └── prompt.rs           fenêtre de saisie « Renommer »
+├── shell/
+│   ├── dragdrop.rs         IDropTarget OLE, lecture IDList / CF_HDROP
+│   ├── icons.rs            extraction d'icônes (thread STA, cache)
+│   ├── launch.rs           ShellExecuteExW, emplacement, propriétés
+│   ├── item_menu.rs        menu contextuel d'un élément
+│   ├── dialogs.rs          IFileOpenDialog (ajout)
+│   └── organize.rs         mode Organisation (journal, déplacement, restauration)
 ├── desktop/
 │   ├── integration.rs      ancrage Z-order au bureau, mode compatibilité
 │   └── monitors.rs         écrans, repositionnement des containers inaccessibles
 └── system/
     ├── icon.rs             icône NEST générée en code
     └── tray.rs             icône de la zone de notification
-examples/probe.rs           sonde de validation runtime (non intrusive)
+examples/probe.rs           sonde de validation runtime (non intrusive, probe <pid>)
+examples/nestctl.rs         client du canal d'automatisation
+examples/launch_marker.rs   exécutable témoin sans fenêtre (tests de lancement)
+tests/run-automation.ps1    instance isolée + commandes + captures PNG
 ```
 
-Les modules `rendering/`, `interaction/`, `storage/` et `settings/` de la structure
-proposée seront créés quand ils auront du contenu (V0.2 à V0.4), pas avant.
-
 Un seul thread UI, une seule boucle de messages, aucun timer permanent : NEST ne
-travaille qu'en réponse à un message Windows.
+travaille qu'en réponse à un message Windows. Seule exception : le thread STA
+d'extraction des icônes, qui dort tant qu'aucune icône n'est demandée.
 
 ## D1 — Intégration au bureau : ancrage Z-order, sans reparentage
 
@@ -102,7 +126,7 @@ V0.4.
 
 V0.1 dessine en GDI double-buffer : suffisant pour valider l'intégration, sans risque
 supplémentaire. Limites connues : emojis monochromes, pas d'opacité par pixel, pas de
-coins arrondis. **V0.2 remplace ce rendu par Direct2D + DirectWrite**
+coins arrondis. **Remplacé en V0.2 par Direct2D + DirectWrite (voir D10)**
 (`D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT` pour les emojis couleur, séquences ZWJ) et
 une surface à transparence par pixel.
 
@@ -112,6 +136,8 @@ une surface à transparence par pixel.
   une montée de version sera une décision isolée et testée).
 - `tracing` + `tracing-subscriber` (fmt) : journal dans `%LOCALAPPDATA%\NEST\logs\nest.log`,
   plafonné à 1 Mio avec une génération précédente.
+- `windows-core` 0.58 (requis par la macro `#[implement]` des objets COM : `IDropTarget`).
+- `serde` + `serde_json` (V0.2) : fichier de configuration `containers.json`.
 - Aucune autre dépendance. Aucune activité réseau.
 
 ## D9 — GRID : logique pure, UI mince
@@ -121,10 +147,58 @@ GRID (disposition interne, [GRID.md](GRID.md)) est intégrée au modèle existan
 Dimensions encapsulées dans `GridSize`, valide par construction (1..=8). Le calcul de
 disposition, la gestion de l'excédent et le sélecteur sont des types purs testés ; la
 popup Direct2D ne fera que relayer les événements et dessiner l'état. GRID ne touche
-ni `desktop/`, ni le Z-order, ni la minimisation. Les modules GRID portent
-temporairement `#![allow(dead_code)]`, à retirer quand l'UI V0.2 les utilisera
-(marqueur `TODO(V0.2 UI)`).
+ni `desktop/`, ni le Z-order, ni la minimisation. Les exceptions `dead_code` temporaires
+ont été retirées en V0.2 ; les fonctions utilisées seulement par les tests portent
+`#[cfg(test)]`.
 
 ## D8 — Instance unique
 
 Mutex nommé `Local\NEST.SingleInstance` : une deuxième instance quitte immédiatement.
+
+## D10 — Rendu V0.2 : fenêtres en couches + Direct2D logiciel
+
+Chaque container est une fenêtre `WS_EX_LAYERED` présentée par `UpdateLayeredWindow`
+à partir d'une DIB 32 bits prémultipliée, dans laquelle dessine un
+`ID2D1DCRenderTarget` en mode **logiciel**. Raisons : transparence par pixel (opacité
+du fond indépendante du texte et des icônes, coins arrondis, ombre) sans DirectComposition
+ni dépendance au GPU ; emojis couleur par DirectWrite
+(`D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT`). Le rendu est événementiel et coalescé
+(`WM_NEST_RENDER`) : ~4–12 ms par image, rien au repos. La première création d'une
+cible Direct2D charge WARP (~0,2–0,3 s, une seule fois) : elle est différée à la
+boucle de messages pour ne pas retarder le démarrage (une fenêtre en couches reste
+invisible jusqu'à sa première image). Coût : working set ~38 Mo (DLL partagées
+d2d1, WARP, Shell) contre 12 Mo en V0.1 ; octets privés ~16 Mo.
+
+## D11 — Glisser-déposer : OLE, LINK uniquement
+
+Un `IDropTarget` par container (`RegisterDragDrop`). Lecture par
+`SHCreateShellItemArrayFromDataObject` (Shell IDList Array : couvre fichiers, dossiers
+et éléments virtuels comme « Ce PC »), CF_HDROP en secours. L'analyse statique de
+rs-desktop (glisser par `SHDoDragDrop` + PIDL) confirme ce choix. L'effet renvoyé est
+`DROPEFFECT_LINK` (sinon COPY), **jamais MOVE** : la source ne déplace ni ne supprime
+jamais l'original. Détail : [DRAGDROP.md](DRAGDROP.md).
+
+## D12 — Persistance avant le mode Organisation
+
+`containers.json` versionné (`version`), écriture atomique (`.tmp` + `sync_all` +
+renommage), `.bak` de la version précédente, sauvegardes de session ; un fichier
+illisible est mis de côté, jamais écrasé. Le mode Organisation (seule opération qui
+déplace un fichier) n'existe qu'au-dessus de cette persistance : chaque déplacement est
+journalisé, annulé si la configuration ne peut être enregistrée, et réconcilié au
+démarrage. Il ne concerne que les raccourcis `.lnk` / `.url` du bureau, avec
+confirmation explicite, et n'écrase jamais un fichier. Détail :
+[PERSISTENCE.md](PERSISTENCE.md).
+
+## D13 — Canal d'automatisation de test
+
+Actif uniquement avec `NEST_AUTOMATION=1` (et alors avec un dossier de données et un
+mutex propres) : `WM_COPYDATA` vers la fenêtre principale, réponse dans un fichier du
+dossier de données. Les commandes appellent les gestionnaires internes (survol, clic
+du sélecteur, contrôles du panneau, dépôt OLE réel) et capturent le rendu. Aucun
+`SendInput` : la souris et le clavier de l'utilisateur ne sont jamais simulés, et
+l'instance de l'utilisateur n'est jamais touchée. En usage normal, le canal est fermé.
+
+## D14 — Taille de l'exécutable
+
+`opt-level = "s"` (avec LTO et strip) : 599 Ko au lieu de 776 Ko en `opt-level = 3`,
+le temps de rendu étant dominé par Direct2D et non par le code de NEST.

@@ -13,10 +13,6 @@ impl Rgb {
         Self((v >> 16) as u8, (v >> 8) as u8, v as u8)
     }
 
-    pub const fn to_u32(self) -> u32 {
-        (self.0 as u32) << 16 | (self.1 as u32) << 8 | self.2 as u32
-    }
-
     /// `#RRGGBB`
     pub fn to_hex(self) -> String {
         format!("#{:02X}{:02X}{:02X}", self.0, self.1, self.2)

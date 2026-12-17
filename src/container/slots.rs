@@ -30,6 +30,7 @@ impl Slots {
         self.cells.len()
     }
 
+    #[cfg(test)]
     pub fn item_count(&self) -> usize {
         self.cells.iter().flatten().count()
     }
@@ -44,6 +45,7 @@ impl Slots {
     }
 
     /// Items stored beyond `capacity` (reachable only by scrolling).
+    #[cfg(test)]
     pub fn overflow(&self, capacity: usize) -> impl Iterator<Item = ItemId> + '_ {
         self.cells.iter().skip(capacity).flatten().copied()
     }
@@ -123,6 +125,7 @@ impl Slots {
 /// Move an item from one container's slots to another's (drag-and-drop
 /// between containers). The target slot's occupant, if any, goes to the
 /// source slot (swap), so nothing is lost. Returns `false` if `from` is empty.
+#[cfg(test)]
 pub fn transfer(src: &mut Slots, from: usize, dst: &mut Slots, to: usize) -> bool {
     let Some(item) = src.take(from) else {
         return false;

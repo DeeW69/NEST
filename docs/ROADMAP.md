@@ -2,7 +2,14 @@
 
 **Your desktop. Your territory.**
 
-Légende : ✅ fait et vérifié · 🟡 partiel (voir note) · ⬜ à faire.
+Légende : ✅ fait et vérifié automatiquement · 🖐 test manuel en attente ·
+🟡 partiel (voir note) · ⬜ à faire.
+
+« Vérifié automatiquement » signifie : tests unitaires, ou instance NEST isolée pilotée
+par le canal d'automatisation (événements injectés dans les gestionnaires internes de
+NEST, objets de données OLE réels du Shell), sans simulation de la souris ni du
+clavier. Un comportement qui dépend d'un geste réel reste 🖐 tant qu'il n'a pas été
+effectué à la main.
 
 ## V0.1.0 — Foundation — commit `0188ab3`
 
@@ -10,56 +17,64 @@ Légende : ✅ fait et vérifié · 🟡 partiel (voir note) · ⬜ à faire.
 ✅ déplacement libre · ✅ redimensionnement · ✅ chevauchement · ✅ Z-order ·
 ✅ minimisation au titre · ✅ restauration · ✅ coexistence avec les applications (sonde).
 
-**Tests manuels en attente** : voir [VALIDATION-V0.1.md](VALIDATION-V0.1.md). Ils ne
-sont pas considérés comme validés tant qu'ils n'ont pas été réellement effectués.
+Tests manuels : [VALIDATION-V0.1.md](VALIDATION-V0.1.md) (non considérés comme validés
+tant qu'ils n'ont pas été réellement effectués).
 
-## V0.2.0 — Customization
+## V0.2.0 — Functional Desktop Containers
 
-| Fonctionnalité | État |
-|---|---|
-| Moteur de rendu Direct2D + DirectWrite (remplace GDI) | ⬜ |
-| Titre personnalisé, Unicode, emojis couleur (ZWJ, sélecteurs de variation) | ⬜ |
-| Couleurs RGB / HEX (fond, titre, texte, bordure) | ⬜ |
-| Opacité du fond 0–100 % sans affecter textes et icônes | ⬜ |
-| Bordure (épaisseur), coins arrondis, ombre | ⬜ |
-| Taille et espacement des icônes, affichage des noms | 🟡 modèle prêt (`GridConfig`) |
-| Panneau de personnalisation individuel, prévisualisation instantanée | ⬜ |
-| **GRID — disposition interne par container** ([GRID.md](GRID.md)) | 🟡 modèle + logique ✅, UI ⬜ |
+Regroupe les anciennes étapes Customization (V0.2), Application Management (V0.3) et
+Persistence (V0.4). Tests manuels : [VALIDATION-V0.2.md](VALIDATION-V0.2.md).
 
-### GRID — détail
+| Lot | Contenu | Commit | État |
+|---|---|---|---|
+| GRID (modèle) | `GridSize`, `GridConfig`, disposition, `Slots`, machine à états du sélecteur | `f8f6b74` | ✅ |
+| 1 | Rendu Direct2D/DirectWrite par fenêtre en couches, barre de titre, ⚙ et minimiser | `25a468b` | ✅ 🖐 |
+| 2 | Panneau de personnalisation (Général, Apparence, Disposition) | `85e1d7b` | ✅ 🖐 |
+| 3 | Sélecteur GRID 8 × 8, prévisualisation, annulation | `6ff45cf` | ✅ 🖐 |
+| 4 | Glisser-déposer OLE natif, glisser interne, ajout par boîte de dialogue | `2f4d117` | ✅ 🖐 |
+| 5 | Icônes natives, lancement, menu d'élément | `346f92e` | ✅ 🖐 |
+| 6 | Persistance fiable, puis mode Organisation | `86a900c` | ✅ 🖐 |
+| 7 | Tests, optimisation, documentation | (ce lot) | ✅ |
 
-| Élément | État |
-|---|---|
-| `GridConfig` / `GridSize` validés (1–8 × 1–8, notation colonnes × lignes) | ✅ |
-| Calcul Auto Resize (icônes, espacements, marges, libellés, DPI) | ✅ |
-| Calcul Fixed Size (réduction des icônes bornée à 24 px logiques, défilement au-delà) | ✅ |
-| Défilement interne : bornes de défilement, cellules hors capacité | ✅ (calcul) |
-| Occupation des cellules : déplacer, échanger, vide volontaire, excédent conservé | ✅ (modèle, pour V0.3) |
-| Machine à états du sélecteur 8 × 8 (survol, clic, flèches, Entrée, Échap, sortie) | ✅ |
-| Popup Direct2D du sélecteur, cohérente avec l'identité NEST | ⬜ |
-| Entrée « Grille… » du menu contextuel et du panneau de personnalisation | ⬜ |
-| Rendu des cellules et défilement (molette) dans le container | ⬜ |
+### Critères d'acceptation V0.2.0
 
-Les parties graphiques de la V0.2 démarrent après validation manuelle de la V0.1.
+| # | Critère | Automatique | Manuel |
+|---|---|---|---|
+| 1 | Créer un container | ✅ tests du modèle ; containers créés sur instance isolée | 🖐 menu de notification |
+| 2 | Ouvrir ses paramètres via la roue dentée | ✅ hit-test du bouton (tests unitaires) + ouverture du panneau | 🖐 clic réel |
+| 3 | Modifier son titre et ses emojis | ✅ saisie dans le contrôle, rendu emoji couleur capturé | 🖐 Win + . |
+| 4 | Modifier sa couleur | ✅ HEX appliqué en direct, Annuler restaure | 🖐 sélecteur Windows |
+| 5 | Modifier son opacité | ✅ curseur → rendu (texte et icônes opaques) | 🖐 |
+| 6 | Grille 3 × 4 via le sélecteur 8 × 8 | ✅ survol, clic, Entrée, Échap, perte de focus | 🖐 souris |
+| 7 | Glisser une application depuis le bureau | ✅ dépôt OLE réel d'un objet de données du Shell | 🖐 glisser depuis rs-desktop |
+| 8 | Glisser un dossier depuis le bureau | ✅ idem (dossier, `.lnk`, « Ce PC ») | 🖐 |
+| 9 | Afficher leurs véritables icônes | ✅ exe, `.lnk` à icône personnalisée, dossier, « Ce PC » | 🖐 |
+| 10 | Lancer les éléments | ✅ exécutable témoin : dossier de travail et arguments du `.lnk` | 🖐 double-clic |
+| 11 | Déplacer un élément entre deux containers | ✅ glisser interne et menu « Déplacer vers » | 🖐 |
+| 12 | Minimiser et restaurer un container | ✅ sonde runtime | 🖐 |
+| 13 | Redémarrer NEST sans perdre sa configuration | ✅ redémarrage, fichier corrompu, `.bak` | 🖐 sur la vraie configuration |
+| 14 | Ne pas perturber le shell alternatif | ✅ sonde (applications au-dessus, bureau dessous, pas de vol de focus) | 🖐 usage quotidien |
 
-## V0.3.0 — Application Management
+### Performances mesurées (V0.2.0, build Release, instance isolée)
 
-Glisser-déposer (bureau, explorateur, entre containers) · raccourcis `.lnk` / `.url` /
-`.exe` / fichiers / dossiers · extraction et cache des icônes · lancement
-(`ShellExecuteEx`) · réorganisation interne dans la GRID · transfert entre containers ·
-renommer, ouvrir l'emplacement, propriétés. S'appuie sur `Slots` (GRID).
+| Mesure | V0.1.0 | V0.2.0 |
+|---|---|---|
+| Exécutable | 284 Ko | 599 Ko (`opt-level = "s"` ; 776 Ko en `opt-level = 3`) |
+| Démarrage jusqu'à « NEST ready » | 18 ms | 27 ms |
+| Initialisation Direct2D (une fois, avant la 1ʳᵉ image) | — | ~0,2–0,3 s, hors démarrage |
+| Mémoire : working set / octets privés | 12 Mo / — | ~38 Mo / ~16–17 Mo |
+| CPU au repos (10 s) | 0 | 0 ms |
+| 30 rendus consécutifs d'un container | — | 250 ms CPU au total |
 
-## V0.4.0 — Persistence
+L'augmentation du working set vient des DLL partagées chargées par Direct2D (rendu
+logiciel WARP) et par les API du Shell (icônes, glisser-déposer) ; la mémoire privée
+reste ~16 Mo. Aucun artifice de réduction du working set n'est utilisé.
 
-JSON versionné dans `%LOCALAPPDATA%\NEST\` (écriture atomique, sauvegarde de secours,
-récupération après corruption, import / export) · restauration au démarrage, y compris
-la GRID de chaque container · multi-écrans · DPI · démarrage automatique facultatif.
-L'icône de notification est déjà présente depuis la V0.1.
+## V0.3.0 — Stabilization
 
-## V0.5.0 — Stabilization
-
-Tests fonctionnels, crash / récupération, Windows 10 et 11, Explorer et shell alternatif,
-optimisation, documentation.
+Import / export de configuration
+· démarrage automatique facultatif (sans modification du registre sans autorisation)
+· tests Windows 10 et 11, Explorer et shell alternatif · crash / récupération.
 
 ## V1.0.0 — Release
 
@@ -93,21 +108,3 @@ documentation utilisateur.
     conservé et l'excédent reste accessible par défilement.
 19. **GRID** : la grille ne modifie ni la position, ni le Z-order, ni le verrouillage,
     ni la minimisation ; elle est restaurée à l'identique après déploiement.
-
-## Tests d'acceptation GRID (V0.2)
-
-| Test | Automatisé (`cargo test`) | Manuel (UI) |
-|---|---|---|
-| Les 64 combinaisons de dimensions | ✅ | ⬜ |
-| Sélection minimale 1 × 1 et maximale 8 × 8 | ✅ | ⬜ |
-| Dimensions invalides refusées (0, 9, 255) | ✅ | — |
-| Survol sans validation / sortie de la matrice | ✅ | ⬜ |
-| Annulation (Échap, fermeture) | ✅ | ⬜ |
-| Validation (clic, Entrée) | ✅ | ⬜ |
-| Navigation clavier bornée | ✅ | ⬜ |
-| Calcul des dimensions automatiques | ✅ | ⬜ |
-| Indépendance des grilles entre containers | ✅ | ⬜ |
-| Minimisation / restauration avec grille | ✅ | ⬜ |
-| Facteurs DPI (100, 125, 150, 200 %) | ✅ | ⬜ |
-| Non-régression V0.1 | ✅ (sonde runtime) | ⬜ |
-| Déplacement / échange / excédent avec de vrais éléments | ✅ (modèle) | V0.3 |

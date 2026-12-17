@@ -35,17 +35,6 @@ impl ItemKind {
             _ => Self::File,
         }
     }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Application => "Application",
-            Self::Shortcut => "Raccourci",
-            Self::InternetShortcut => "Raccourci Internet",
-            Self::Folder => "Dossier",
-            Self::File => "Fichier",
-            Self::ShellItem => "Élément du Shell",
-        }
-    }
 }
 
 fn extension(target: &str) -> Option<String> {

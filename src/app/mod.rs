@@ -237,10 +237,6 @@ pub fn update_container(id: ContainerId, f: impl FnOnce(&mut Container)) {
     with_app(|app| app.update(id, f));
 }
 
-pub fn container_hwnd(id: ContainerId) -> Option<HWND> {
-    view_hwnd(id)
-}
-
 /// (id, title) of every container, front to back.
 pub fn containers() -> Vec<(ContainerId, String)> {
     with_app(|app| {
@@ -528,7 +524,10 @@ impl App {
                 let tooltip = cwin::create_tooltip(self.instance, hwnd);
                 self.views.insert(id, View::new(hwnd, tooltip));
                 crate::shell::dragdrop::register(hwnd, id);
-                self.render(id);
+                // First frame through the message loop: the one-time Direct2D
+                // initialisation (~0.2-0.3 s, WARP) does not delay start-up;
+                // a layered window stays invisible until its first frame.
+                self.request_render(id);
                 if self.visible {
                     unsafe {
                         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);

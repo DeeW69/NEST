@@ -81,6 +81,7 @@ impl GridSize {
     }
 
     /// Every valid size, row-major: 64 values.
+    #[cfg(test)]
     pub fn all() -> impl Iterator<Item = GridSize> {
         (GRID_MIN..=GRID_MAX).flat_map(|r| {
             (GRID_MIN..=GRID_MAX).map(move |c| GridSize {
@@ -372,6 +373,7 @@ impl GridLayout {
         )
     }
 
+    #[cfg(test)]
     pub fn needs_scroll(&self) -> bool {
         self.scroll_max() != (0, 0)
     }

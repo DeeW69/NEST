@@ -3,7 +3,7 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/),
 versionnement [SemVer](https://semver.org/lang/fr/).
 
-## [Non publié] — V0.2.0 Functional Desktop Containers (en cours)
+## [0.2.0] — 2026-12-17 — Functional Desktop Containers
 
 ### Ajouté
 - **Lot 1 — Rendu et barre de titre** : rendu Direct2D/DirectWrite logiciel présenté par
@@ -61,6 +61,15 @@ versionnement [SemVer](https://semver.org/lang/fr/).
     sur le bureau par « Restaurer sur le bureau », en retirant l'élément, en
     supprimant le container ou depuis la zone de notification ; réconciliation au
     démarrage (orphelins remis sur le bureau). Jamais de remplacement de fichier.
+- **Lot 7 — Tests et optimisation** :
+  - première image Direct2D différée à la boucle de messages : démarrage jusqu'à
+    « NEST ready » en 27 ms (l'initialisation unique de Direct2D/WARP, ~0,2–0,3 s, ne
+    retarde plus le démarrage) ;
+  - `opt-level = "s"` : exécutable de 776 Ko à 599 Ko ;
+  - code mort retiré, fonctions réservées aux tests en `#[cfg(test)]` : 0 avertissement
+    de compilation, `clippy -D warnings` propre ;
+  - `docs/VALIDATION-V0.2.md` (liste des tests manuels), ROADMAP (critères 1–14),
+    ARCHITECTURE (décisions D10–D14), README.
 - Canal d'automatisation local (`NEST_AUTOMATION=1`, `NEST_DATA_DIR`) pour des tests
   sans simulation souris/clavier : instance isolée, captures du rendu et du panneau.
 - **GRID** — modèle de disposition interne par container (`docs/GRID.md`) :
@@ -102,7 +111,7 @@ versionnement [SemVer](https://semver.org/lang/fr/).
   ranger, lancer depuis le stockage, redémarrer, restaurer, supprimer le container
   (raccourci remis), orphelin remis sur le bureau, journal complet.
 
-### En attente de test manuel
+### En attente de test manuel (liste complète : `docs/VALIDATION-V0.2.md`)
 - Clic réel sur ⚙, sélecteur de couleur Windows, panneau d'emojis Win + ., Tab/Échap.
 - Mode Organisation sur le vrai bureau (avec sa confirmation).
 - Double-clic réel, menu d'élément à la souris, fenêtre « Renommer », Propriétés,
@@ -110,9 +119,18 @@ versionnement [SemVer](https://semver.org/lang/fr/).
 - Glisser réel à la souris depuis rs-desktop, l'Explorateur et entre containers ;
   boîte de dialogue d'ajout.
 
+### Mesures (build Release, instance isolée)
+| Mesure | V0.1.0 | V0.2.0 |
+|---|---|---|
+| Exécutable | 284 Ko | 599 Ko |
+| Démarrage jusqu'à « NEST ready » | 18 ms | 27 ms (+ ~0,2–0,3 s d'initialisation Direct2D avant la 1ʳᵉ image) |
+| Working set / octets privés | 12 Mo / — | ~38 Mo / ~16–17 Mo (DLL Direct2D/WARP et Shell partagées) |
+| CPU au repos (10 s) | 0 | 0 ms |
+
+87 tests unitaires, 0 échec ; sonde runtime `probe <pid>` : 0 échec.
+
 ### Non encore fait
-- Popup du sélecteur GRID (lot 3), glisser-déposer (lot 4), icônes et lancement
-  (lot 5), persistance (lot 6).
+- Import / export de configuration, démarrage automatique facultatif.
 
 ## [0.1.0] — 2026-12-17 — Foundation
 
