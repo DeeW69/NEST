@@ -49,6 +49,18 @@ versionnement [SemVer](https://semver.org/lang/fr/).
     nom d'origine), Déplacer vers un autre container, Retirer du container (l'original
     n'est jamais touché), Propriétés (feuille du Shell) ;
   - libellés sur deux lignes.
+- **Lot 6 — Persistance et mode Organisation** (`docs/PERSISTENCE.md`) :
+  - `containers.json` versionné (containers, positions, tailles, titres, couleurs,
+    opacité, GRID, réglages graphiques, éléments, cases, minimisé, verrouillé, ordre
+    Z) ; écriture atomique (`.tmp` + renommage), `.bak`, sauvegardes de session (5) ;
+    fichier corrompu mis de côté et récupération sur la dernière sauvegarde lisible ;
+    sauvegarde différée (800 ms), à la fermeture et en fin de session Windows ;
+  - mode Organisation, réservé aux raccourcis `.lnk`/`.url` du bureau de
+    l'utilisateur, avec confirmation explicite à chaque fois : déplacement journalisé
+    vers `shortcuts\`, annulé si la configuration ne peut pas l'enregistrer ; retour
+    sur le bureau par « Restaurer sur le bureau », en retirant l'élément, en
+    supprimant le container ou depuis la zone de notification ; réconciliation au
+    démarrage (orphelins remis sur le bureau). Jamais de remplacement de fichier.
 - Canal d'automatisation local (`NEST_AUTOMATION=1`, `NEST_DATA_DIR`) pour des tests
   sans simulation souris/clavier : instance isolée, captures du rendu et du panneau.
 - **GRID** — modèle de disposition interne par container (`docs/GRID.md`) :
@@ -84,8 +96,15 @@ versionnement [SemVer](https://semver.org/lang/fr/).
   respectés) vérifié par un exécutable témoin sans fenêtre ; renommer, retirer
   (fichier source intact), déplacer vers un autre container.
 
+- Persistance : redémarrage avec tout l'état conservé (titre, couleur, opacité, grille
+  3 × 4 Fixed, éléments, case vide, nom personnalisé, minimisé, ordre Z) ; fichier
+  corrompu mis de côté et `.bak` utilisé ; mode Organisation sur un faux bureau :
+  ranger, lancer depuis le stockage, redémarrer, restaurer, supprimer le container
+  (raccourci remis), orphelin remis sur le bureau, journal complet.
+
 ### En attente de test manuel
 - Clic réel sur ⚙, sélecteur de couleur Windows, panneau d'emojis Win + ., Tab/Échap.
+- Mode Organisation sur le vrai bureau (avec sa confirmation).
 - Double-clic réel, menu d'élément à la souris, fenêtre « Renommer », Propriétés,
   Ouvrir l'emplacement.
 - Glisser réel à la souris depuis rs-desktop, l'Explorateur et entre containers ;

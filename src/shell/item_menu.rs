@@ -14,6 +14,7 @@ const RENAME: u32 = 402;
 const REMOVE: u32 = 403;
 const RESTORE: u32 = 404;
 const PROPERTIES: u32 = 405;
+const ORGANIZE: u32 = 406;
 const MOVE_BASE: u32 = 500;
 
 /// Most items opened at once from a multi-selection.
@@ -63,8 +64,13 @@ pub fn show(id: ContainerId, item: ItemId) {
             },
         ),
     ];
-    if first.organized.is_some() {
+    if first.organized.is_some() && !multi {
         entries.push(MenuEntry::item(RESTORE, "Restaurer sur le bureau"));
+    } else if !multi && app::can_organize(item) {
+        entries.push(MenuEntry::item(
+            ORGANIZE,
+            "Ranger dans NEST (retirer du bureau)…",
+        ));
     }
     entries.push(MenuEntry::separator());
     entries.push(if multi {
@@ -100,8 +106,28 @@ pub fn show(id: ContainerId, item: ItemId) {
         REMOVE => {
             app::remove_items(id, &items);
         }
-        RESTORE => {
-            super::organize::restore_quietly(&first);
+        RESTORE => match app::restore_item(item) {
+            Ok(path) => tracing::info!("restored to {path:?}"),
+            Err(e) => app::inform(&format!(
+                "Le raccourci n'a pas pu être remis sur le bureau :\n{e}"
+            )),
+        },
+        ORGANIZE => {
+            let text = format!(
+                "Ranger « {} » dans NEST ?\n\n\
+                 Le fichier raccourci sera DÉPLACÉ du bureau vers le dossier de NEST :\n{}\n\n\
+                 • il disparaît du bureau et reste disponible dans ce container ;\n\
+                 • l'application ou le fichier ciblé n'est pas touché ;\n\
+                 • l'opération est enregistrée dans un journal ;\n\
+                 • « Restaurer sur le bureau », retirer l'élément ou supprimer le container le remettent sur le bureau.",
+                first.display_name(),
+                super::organize::store_dir().display()
+            );
+            if app::confirm(&text) {
+                if let Err(e) = app::organize_item(item) {
+                    app::inform(&format!("Le raccourci n'a pas été rangé :\n{e}"));
+                }
+            }
         }
         PROPERTIES => {
             super::launch::properties(first.effective_path());

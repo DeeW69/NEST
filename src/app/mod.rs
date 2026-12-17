@@ -28,8 +28,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MB_YESNO, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, PBT_APMRESUMEAUTOMATIC,
     PBT_APMRESUMESUSPEND, SM_CXICON, SM_CXSMICON, SW_HIDE, SW_SHOWNOACTIVATE, TPM_RETURNCMD,
     TPM_RIGHTBUTTON, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CONTEXTMENU,
-    WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK, WM_NULL, WM_POWERBROADCAST,
-    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+    WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_LBUTTONDBLCLK, WM_NULL,
+    WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW,
+    WS_OVERLAPPED,
 };
 
 use crate::container::geometry::HitState;
@@ -55,6 +56,9 @@ pub const WM_APP_ICONS_READY: u32 = WM_APP + 3;
 
 const TIMER_RESTACK: usize = 1;
 const TIMER_RESCUE: usize = 2;
+/// Debounced save of the configuration.
+const TIMER_SAVE: usize = 3;
+const SAVE_DELAY_MS: u32 = 800;
 
 // Menu command ids.
 mod cmd {
@@ -76,6 +80,8 @@ mod cmd {
     pub const DELETE: u32 = 205;
     pub const SETTINGS: u32 = 206;
     pub const GRID: u32 = 207;
+
+    pub const RESTORE_ALL: u32 = 109;
 }
 
 /// Work to do once the application state is released.
@@ -102,6 +108,9 @@ pub struct App {
     created_count: i32,
     icons: IconStore,
     drag: Option<InternalDrag>,
+    data_dir: std::path::PathBuf,
+    /// Last save succeeded (required before any Organisation-mode move).
+    persist_ok: bool,
 }
 
 thread_local! {
@@ -109,6 +118,10 @@ thread_local! {
     /// Copies of immutable values needed by re-entrant callbacks.
     static MAIN_HWND: Cell<isize> = const { Cell::new(0) };
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
+}
+
+pub(crate) fn automation_enabled() -> bool {
+    automation::enabled()
 }
 
 pub fn main_hwnd() -> HWND {
@@ -164,6 +177,7 @@ pub fn focus_container(id: ContainerId) {
     with_app(|app| {
         if app.manager.bring_to_front(id) {
             app.restack();
+            app.schedule_save();
         }
     });
 }
@@ -177,6 +191,7 @@ pub fn on_window_rect_changed(id: ContainerId, rect: Rect) {
         if let Some(c) = app.manager.get_mut(id) {
             if c.rect != rect {
                 c.set_rect_from_window(rect);
+                app.schedule_save();
             }
         }
     });
@@ -310,6 +325,113 @@ pub fn remove_items(id: ContainerId, items: &[ItemId]) {
     });
 }
 
+/// Number of shortcuts currently tidied into NEST (Organisation mode).
+pub fn organized_count() -> usize {
+    with_app(|app| {
+        app.manager
+            .iter()
+            .flat_map(|c| c.items.iter())
+            .filter(|i| i.organized.is_some())
+            .count()
+    })
+    .unwrap_or(0)
+}
+
+/// Can this item be tidied into NEST? Desktop shortcut, plain reference,
+/// and the configuration can be saved.
+pub fn can_organize(item: ItemId) -> bool {
+    let Some(it) = self::item(item) else {
+        return false;
+    };
+    let persist_ok = with_app(|app| app.persist_ok).unwrap_or(false);
+    persist_ok
+        && crate::shell::organize::desktop_dir()
+            .is_some_and(|d| crate::shell::organize::eligible(&it, &d))
+}
+
+/// Organisation mode: move a desktop shortcut into NEST's store. The caller
+/// has obtained the user's explicit confirmation. Rolled back if the
+/// configuration cannot record it.
+pub fn organize_item(item: ItemId) -> std::result::Result<(), String> {
+    let it = self::item(item).ok_or("élément introuvable")?;
+    if !with_app(|app| app.persist_ok).unwrap_or(false) {
+        return Err("La configuration ne peut pas être enregistrée : le mode Organisation est indisponible.".into());
+    }
+    let org = crate::shell::organize::organize(&it)?;
+    let saved = with_app(|app| {
+        let owner = app.manager.owner_of(item)?;
+        if let Some(i) = app.manager.get_mut(owner).and_then(|c| c.item_mut(item)) {
+            i.organized = Some(org.clone());
+        }
+        app.save_now();
+        app.update(owner, |_| {});
+        Some(app.persist_ok)
+    })
+    .flatten()
+    .unwrap_or(false);
+    if !saved {
+        // Never leave a shortcut that the configuration does not know about.
+        let _ = crate::shell::organize::restore(&org);
+        with_app(|app| {
+            if let Some(owner) = app.manager.owner_of(item) {
+                if let Some(i) = app.manager.get_mut(owner).and_then(|c| c.item_mut(item)) {
+                    i.organized = None;
+                }
+                app.update(owner, |_| {});
+            }
+        });
+        return Err("La configuration n'a pas pu être enregistrée : le raccourci a été remis sur le bureau.".into());
+    }
+    tracing::info!(
+        "shortcut organised: {:?} -> {:?}",
+        org.original_path,
+        org.stored_path
+    );
+    Ok(())
+}
+
+/// Put an organised shortcut back on the desktop; the item stays in its
+/// container as a plain reference to the restored file.
+pub fn restore_item(item: ItemId) -> std::result::Result<std::path::PathBuf, String> {
+    let it = self::item(item).ok_or("élément introuvable")?;
+    let org = it.organized.clone().ok_or("cet élément n'est pas rangé")?;
+    let back = crate::shell::organize::restore(&org)?;
+    with_app(|app| {
+        if let Some(owner) = app.manager.owner_of(item) {
+            if let Some(i) = app.manager.get_mut(owner).and_then(|c| c.item_mut(item)) {
+                i.organized = None;
+                i.target = back.display().to_string();
+            }
+            app.save_now();
+            app.update(owner, |_| {});
+        }
+    });
+    Ok(back)
+}
+
+/// Restore every organised shortcut (tray menu). Returns how many.
+pub fn restore_all_organized() -> usize {
+    let items: Vec<ItemId> = with_app(|app| {
+        app.manager
+            .iter()
+            .flat_map(|c| c.items.iter())
+            .filter(|i| i.organized.is_some())
+            .map(|i| i.id)
+            .collect()
+    })
+    .unwrap_or_default();
+    items
+        .into_iter()
+        .filter(|i| match restore_item(*i) {
+            Ok(_) => true,
+            Err(e) => {
+                tracing::error!("restore of item {i} failed: {e}");
+                false
+            }
+        })
+        .count()
+}
+
 /// Move items to the end of another container.
 pub fn move_items_to(items: &[ItemId], dst: ContainerId) {
     with_app(|app| {
@@ -395,6 +517,7 @@ impl App {
         let id = self.manager.create(title, rect);
         let id = self.attach_window(id)?;
         self.relayout(id);
+        self.schedule_save();
         Some(id)
     }
 
@@ -428,6 +551,7 @@ impl App {
         let offset = unsafe { GetDpiForSystem() } as i32 * 24 / 96;
         if let Some(new_id) = self.manager.duplicate(id, offset) {
             self.attach_window(new_id);
+            self.schedule_save();
         }
     }
 
@@ -445,6 +569,7 @@ impl App {
             }
         }
         crate::ui::settings::close_for(id);
+        self.schedule_save();
         tracing::info!("container {id} deleted");
     }
 
@@ -457,6 +582,7 @@ impl App {
         self.relayout(id);
         self.request_icons(id);
         self.request_render(id);
+        self.schedule_save();
     }
 
     /// Recompute the window size from GRID (Auto Resize), the minimized
@@ -505,6 +631,7 @@ impl App {
         let rect = c.rect;
         cwin::apply_rect(hwnd, rect);
         self.request_render(id);
+        self.schedule_save();
     }
 
     fn toggle_minimized(&mut self, id: ContainerId) {
@@ -567,9 +694,139 @@ impl App {
         }
     }
 
-    /// Persist now (Lot 6).
+    /// Save shortly (several changes in a row are written once).
+    fn schedule_save(&self) {
+        unsafe {
+            SetTimer(self.main, TIMER_SAVE, SAVE_DELAY_MS, None);
+        }
+    }
+
+    /// Containers as they must be persisted, front-most first. A container
+    /// expanded only temporarily by a drag is saved minimized.
+    fn persisted_containers(&self) -> Vec<Container> {
+        self.manager
+            .in_z_order()
+            .into_iter()
+            .map(|c| {
+                let mut c = c.clone();
+                if let (Some(v), true) = (self.views.get(&c.id), !c.minimized) {
+                    if v.temp_expanded {
+                        let m = cwin::metrics(v.hwnd);
+                        c.minimize(m.collapsed_height(&c.style));
+                    }
+                }
+                c
+            })
+            .collect()
+    }
+
+    /// Two example containers for the very first start.
+    fn create_demo_containers(&mut self) {
+        let scale = |v: i32| v * unsafe { GetDpiForSystem() } as i32 / 96;
+        let work = monitors::work_areas()
+            .iter()
+            .find(|a| a.primary)
+            .map(|a| a.work)
+            .unwrap_or(Rect::new(0, 0, 1280, 720));
+        let (x, y) = (work.x + scale(120), work.y + scale(120));
+        self.create_container("🎮 Gaming", Some(Rect::new(x, y, scale(340), scale(240))));
+        self.create_container(
+            "💻 Développement",
+            Some(Rect::new(
+                x + scale(220),
+                y + scale(160),
+                scale(340),
+                scale(240),
+            )),
+        );
+        self.created_count = 2;
+    }
+
+    /// Load `containers.json` (recovering from corruption), repair
+    /// interrupted Organisation-mode moves and create the windows. Returns a
+    /// message for the user when something had to be recovered.
+    fn load_configuration(&mut self) -> Option<String> {
+        use crate::storage::Source;
+        let loaded = crate::storage::load(&self.data_dir);
+        let mut containers = loaded.containers;
+        let desktop = crate::shell::organize::desktop_dir();
+        let repairs = crate::shell::organize::reconcile(
+            &mut containers,
+            &crate::shell::organize::store_dir(),
+            desktop.as_deref(),
+        );
+        for r in &repairs {
+            tracing::warn!("organisation mode repaired at start-up: {r}");
+        }
+        let corrupt = loaded
+            .corrupt_moved_to
+            .as_ref()
+            .map(|p| format!("\n\nLe fichier illisible a été conservé :\n{}", p.display()))
+            .unwrap_or_default();
+        let notice = match &loaded.source {
+            Source::Fresh | Source::Main => None,
+            Source::Backup(from) => Some(format!(
+                "La configuration de NEST était illisible ; la sauvegarde la plus récente a été utilisée :\n{}{corrupt}",
+                from.display()
+            )),
+            Source::Unrecoverable => Some(format!(
+                "La configuration de NEST était illisible et aucune sauvegarde n'est utilisable : NEST repart d'une configuration neuve.{corrupt}"
+            )),
+        };
+        if containers.is_empty() {
+            self.create_demo_containers();
+        } else {
+            tracing::info!(
+                "{} container(s) loaded ({:?})",
+                containers.len(),
+                loaded.source
+            );
+            self.manager = ContainerManager::from_containers(containers);
+            let ids: Vec<ContainerId> = self.manager.z_order().to_vec();
+            self.created_count = ids.len() as i32;
+            for id in ids {
+                if self.attach_window(id).is_some() {
+                    self.relayout(id);
+                }
+            }
+            self.rescue_offscreen();
+        }
+        if loaded.source == Source::Main {
+            crate::storage::session_backup(&self.data_dir);
+        }
+        // Write a good file right away after a first start, a recovery or a repair.
+        if loaded.source != Source::Main || !repairs.is_empty() {
+            self.save_now();
+        } else {
+            self.persist_ok = true;
+        }
+        notice
+    }
+
+    /// Write the configuration now (atomic). Returns a status line.
     fn save_now(&mut self) -> String {
-        "persistence: lot 6".into()
+        unsafe {
+            let _ = KillTimer(self.main, TIMER_SAVE);
+        }
+        let json = crate::storage::to_json(&self.persisted_containers());
+        match crate::storage::save_atomic(&self.data_dir, &json) {
+            Ok(()) => {
+                if !self.persist_ok {
+                    tracing::info!("configuration saved");
+                }
+                self.persist_ok = true;
+                format!(
+                    "saved {} container(s), {} bytes",
+                    self.manager.iter().count(),
+                    json.len()
+                )
+            }
+            Err(e) => {
+                self.persist_ok = false;
+                tracing::error!("saving the configuration failed: {e}");
+                format!("error: {e}")
+            }
+        }
     }
 
     fn handle_tray_command(&mut self, command: u32) {
@@ -588,6 +845,7 @@ impl App {
     }
 
     fn shutdown(&mut self) {
+        self.save_now();
         self.tray.remove();
         unsafe {
             if !self.hook.is_invalid() {
@@ -777,6 +1035,7 @@ fn show_container_menu(id: ContainerId, slot: Option<usize>) {
             with_app(|app| {
                 if app.manager.send_to_back(id) {
                     app.restack();
+                    app.schedule_save();
                 }
             });
         }
@@ -853,6 +1112,21 @@ fn show_tray_menu() {
         MenuEntry::item(cmd::LOCK_ALL, "Verrouiller tous les containers"),
         MenuEntry::item(cmd::UNLOCK_ALL, "Déverrouiller tous les containers"),
         MenuEntry::separator(),
+        if organized_count() > 0 {
+            MenuEntry::item(
+                cmd::RESTORE_ALL,
+                format!(
+                    "Restaurer sur le bureau les raccourcis rangés ({})",
+                    organized_count()
+                ),
+            )
+        } else {
+            MenuEntry::disabled(
+                cmd::RESTORE_ALL,
+                "Restaurer sur le bureau les raccourcis rangés",
+            )
+        },
+        MenuEntry::separator(),
         MenuEntry::item(cmd::ABOUT, "À propos de NEST"),
         MenuEntry::separator(),
         MenuEntry::item(cmd::QUIT, "Quitter NEST"),
@@ -868,6 +1142,15 @@ fn show_tray_menu() {
         cmd::QUIT => unsafe {
             let _ = DestroyWindow(main_hwnd());
         },
+        cmd::RESTORE_ALL => {
+            if confirm(&format!(
+                "Remettre sur le bureau les {} raccourci(s) rangé(s) par NEST ?\n\nIls restent affichés dans leurs containers, comme simples références.",
+                organized_count()
+            )) {
+                let n = restore_all_organized();
+                inform(&format!("{n} raccourci(s) remis sur le bureau."));
+            }
+        }
         other => {
             with_app(|app| app.handle_tray_command(other));
         }
@@ -930,6 +1213,21 @@ unsafe extern "system" fn main_wndproc(
                     cwin::request_render(v.hwnd);
                 }
             });
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_SAVE => {
+            let _ = KillTimer(hwnd, TIMER_SAVE);
+            if with_app(|app| app.save_now()).is_none() {
+                // State busy: retry shortly.
+                let _ = SetTimer(hwnd, TIMER_SAVE, SAVE_DELAY_MS, None);
+            }
+            LRESULT(0)
+        }
+        WM_ENDSESSION => {
+            // Log-off / shutdown: the process may be ended without WM_DESTROY.
+            if wparam.0 != 0 {
+                with_app(|app| app.save_now());
+            }
             LRESULT(0)
         }
         WM_TIMER => {
@@ -1061,31 +1359,20 @@ pub fn run() -> Result<()> {
             created_count: 0,
             icons: IconStore::start(main),
             drag: None,
+            data_dir: crate::data_dir(),
+            persist_ok: false,
         };
         MAIN_HWND.with(|c| c.set(main.0 as isize));
         TASKBAR_CREATED.with(|c| c.set(RegisterWindowMessageW(w!("TaskbarCreated"))));
         APP.with(|cell| *cell.borrow_mut() = Some(app));
 
-        with_app(|app| {
-            let scale = |v: i32| v * GetDpiForSystem() as i32 / 96;
-            let work = monitors::work_areas()
-                .iter()
-                .find(|a| a.primary)
-                .map(|a| a.work)
-                .unwrap_or(Rect::new(0, 0, 1280, 720));
-            let (x, y) = (work.x + scale(120), work.y + scale(120));
-            app.create_container("🎮 Gaming", Some(Rect::new(x, y, scale(340), scale(240))));
-            app.create_container(
-                "💻 Développement",
-                Some(Rect::new(
-                    x + scale(220),
-                    y + scale(160),
-                    scale(340),
-                    scale(240),
-                )),
-            );
-            app.created_count = 2;
-        });
+        let notice = with_app(App::load_configuration).flatten();
+        if let Some(text) = notice {
+            tracing::warn!("{text}");
+            if !automation::enabled() {
+                inform(&text);
+            }
+        }
 
         tracing::info!("NEST ready");
         let mut msg = MSG::default();

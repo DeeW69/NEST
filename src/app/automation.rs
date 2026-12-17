@@ -266,6 +266,29 @@ pub fn execute(line: &str) -> String {
                 None => Ok("none (fallback)".into()),
             }
         }
+        "organize" => match args.first().and_then(|s| s.parse::<u64>().ok()) {
+            // The command itself is the explicit authorisation (tests only,
+            // with NEST_DESKTOP_DIR pointing to a test folder).
+            Some(item) => super::organize_item(item).map(|_| "organized".to_string()),
+            None => Err("usage: organize <item>".into()),
+        },
+        "restore-item" => match args.first().and_then(|s| s.parse::<u64>().ok()) {
+            Some(item) => super::restore_item(item).map(|p| format!("restored to {}", p.display())),
+            None => Err("usage: restore-item <item>".into()),
+        },
+        "restore-all" => Ok(format!("restored {}", super::restore_all_organized())),
+        "can-organize" => match args.first().and_then(|s| s.parse::<u64>().ok()) {
+            Some(item) => Ok(format!("{}", super::can_organize(item))),
+            None => Err("usage: can-organize <item>".into()),
+        },
+        "delete" => match id(0) {
+            Some(c) => {
+                with_app(|app| app.delete(c));
+                Ok("deleted".into())
+            }
+            None => Err("usage: delete <id>".into()),
+        },
+        "desktop" => Ok(format!("{:?}", crate::shell::organize::desktop_dir())),
         "save" => Ok(with_app(|app| app.save_now()).map_or("busy".into(), |r| r)),
         c if c.starts_with("picker") => crate::ui::picker::automation(c, &args, rest),
         c if c.starts_with("panel") => crate::ui::settings::automation(c, &args, rest),

@@ -9,6 +9,7 @@ mod container;
 mod desktop;
 mod render;
 mod shell;
+mod storage;
 mod system;
 mod ui;
 
