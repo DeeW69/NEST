@@ -6,8 +6,6 @@
 //! independent of the grid size, so changing columns × rows never deletes an
 //! item: slots beyond the visible capacity simply overflow into scrollable
 //! rows, and the relative order is preserved.
-// TODO(V0.2 UI): remove once the Direct2D GRID picker and renderer use this module.
-#![allow(dead_code)]
 
 /// Identifier of an item (shortcut, file, folder…). Items arrive in V0.3.
 pub type ItemId = u64;

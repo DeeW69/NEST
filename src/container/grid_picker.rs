@@ -4,10 +4,104 @@
 //! it and feeds it mouse/keyboard events is a thin layer on top. Hovering
 //! previews, a click or Enter commits, leaving or Escape cancels and restores
 //! the original size. Coordinates are 1-based (column, row), origin (1, 1).
-// TODO(V0.2 UI): remove once the Direct2D GRID picker and renderer use this module.
-#![allow(dead_code)]
 
+use super::geometry::Bounds;
 use super::grid::{GridSize, GRID_MAX, GRID_MIN};
+
+/// Popup geometry in physical pixels for a DPI (logical sizes × dpi / 96).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PickerGeometry {
+    /// Transparent margin around the panel, for the shadow.
+    pub inset: i32,
+    pub padding: i32,
+    pub header: i32,
+    pub cell: i32,
+    pub gap: i32,
+    pub footer: i32,
+    pub radius: i32,
+}
+
+impl PickerGeometry {
+    pub fn for_dpi(dpi: u32) -> Self {
+        let s = |v: i32| (v * dpi as i32 + 48) / 96;
+        Self {
+            inset: s(10),
+            padding: s(12),
+            header: s(28),
+            cell: s(22),
+            gap: s(4),
+            footer: s(30),
+            radius: s(8),
+        }
+    }
+
+    fn matrix_side(&self) -> i32 {
+        let n = i32::from(GRID_MAX);
+        n * self.cell + (n - 1) * self.gap
+    }
+
+    /// Whole window size, shadow margin included.
+    pub fn size(&self) -> (i32, i32) {
+        let side = self.matrix_side();
+        (
+            2 * self.inset + 2 * self.padding + side,
+            2 * self.inset + 2 * self.padding + self.header + side + self.footer,
+        )
+    }
+
+    /// The visible panel (window minus shadow margin).
+    pub fn panel(&self) -> Bounds {
+        let (w, h) = self.size();
+        Bounds::new(self.inset, self.inset, w - self.inset, h - self.inset)
+    }
+
+    pub fn header_rect(&self) -> Bounds {
+        let p = self.panel();
+        Bounds::new(
+            p.left + self.padding,
+            p.top + self.padding,
+            p.right - self.padding,
+            p.top + self.padding + self.header,
+        )
+    }
+
+    pub fn footer_rect(&self) -> Bounds {
+        let p = self.panel();
+        Bounds::new(
+            p.left + self.padding,
+            p.bottom - self.padding - self.footer,
+            p.right - self.padding,
+            p.bottom - self.padding,
+        )
+    }
+
+    fn matrix_origin(&self) -> (i32, i32) {
+        let h = self.header_rect();
+        (h.left, h.bottom)
+    }
+
+    /// Cell (column, row), 1-based.
+    pub fn cell_rect(&self, column: u8, row: u8) -> Bounds {
+        let (x0, y0) = self.matrix_origin();
+        let step = self.cell + self.gap;
+        let x = x0 + (i32::from(column) - 1) * step;
+        let y = y0 + (i32::from(row) - 1) * step;
+        Bounds::new(x, y, x + self.cell, y + self.cell)
+    }
+
+    /// Cell under a point; gaps belong to the cell before them.
+    pub fn cell_at(&self, x: i32, y: i32) -> Option<(u8, u8)> {
+        let (x0, y0) = self.matrix_origin();
+        let side = self.matrix_side();
+        if x < x0 || y < y0 || x >= x0 + side || y >= y0 + side {
+            return None;
+        }
+        let step = self.cell + self.gap;
+        let c = ((x - x0) / step + 1).clamp(1, i32::from(GRID_MAX)) as u8;
+        let r = ((y - y0) / step + 1).clamp(1, i32::from(GRID_MAX)) as u8;
+        Some((c, r))
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickerKey {
@@ -218,5 +312,32 @@ mod tests {
         p.leave();
         p.key(PickerKey::Right);
         assert_eq!(p.preview(), size(5, 3));
+    }
+
+    #[test]
+    fn geometry_hit_test_matches_cell_rects_at_every_dpi() {
+        for dpi in [96, 120, 144, 192] {
+            let g = PickerGeometry::for_dpi(dpi);
+            let (w, h) = g.size();
+            assert!(g.footer_rect().bottom <= h && g.panel().right <= w);
+            for c in 1..=8 {
+                for r in 1..=8 {
+                    let b = g.cell_rect(c, r);
+                    assert_eq!(g.cell_at(b.left, b.top), Some((c, r)));
+                    assert_eq!(g.cell_at(b.right - 1, b.bottom - 1), Some((c, r)));
+                    if c < 8 && r < 8 {
+                        // The gap after a cell still selects that cell.
+                        assert_eq!(g.cell_at(b.right, b.bottom), Some((c, r)));
+                    }
+                }
+            }
+            let first = g.cell_rect(1, 1);
+            assert_eq!(g.cell_at(first.left - 1, first.top), None);
+            assert_eq!(g.cell_at(first.left, first.top - 1), None);
+            let last = g.cell_rect(8, 8);
+            assert_eq!(g.cell_at(last.right, last.top), None);
+            assert!(last.bottom <= g.footer_rect().top);
+        }
+        assert_eq!(PickerGeometry::for_dpi(96).size(), (248, 306));
     }
 }

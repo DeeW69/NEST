@@ -6,8 +6,6 @@
 //! position on the desktop, Z-order, lock or minimized state.
 //!
 //! Notation is always **columns × rows**.
-// TODO(V0.2 UI): remove once the Direct2D GRID picker and renderer use this module.
-#![allow(dead_code)]
 
 use std::fmt;
 

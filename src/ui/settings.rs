@@ -953,7 +953,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     if let Some(cid) =
                         PANELS.with(|p| p.borrow().get(&(hwnd.0 as isize)).map(|panel| panel.id))
                     {
-                        super::picker::open(cid, Some(hwnd));
+                        super::picker::open(
+                            cid,
+                            Some(hwnd),
+                            Some(window_rect(item(hwnd, ID_GRID_BTN))),
+                        );
                     }
                 }
                 (ID_RESET, BN_CLICKED) => reset_defaults(hwnd),

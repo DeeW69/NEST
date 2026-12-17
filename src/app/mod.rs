@@ -197,7 +197,7 @@ pub fn on_dpi_changed(id: ContainerId, suggested: Rect) {
 pub fn perform(action: Action) {
     match action {
         Action::OpenSettings(id) => crate::ui::settings::open(id),
-        Action::OpenGridPicker(id) => crate::ui::picker::open(id, None),
+        Action::OpenGridPicker(id) => crate::ui::picker::open(id, None, None),
         Action::ContainerMenu(id, slot) => show_container_menu(id, slot),
         Action::ItemMenu(id, item) => show_item_menu(id, item),
         Action::Launch(item) => {

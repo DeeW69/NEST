@@ -19,6 +19,7 @@ use super::surface::{BitmapCache, IconImage};
 use super::{color, wide, Graphics};
 use crate::container::geometry::{geometry, Bounds, Geometry, Metrics};
 use crate::container::grid::GridLayout;
+use crate::container::grid_picker::{GridPicker, PickerGeometry};
 use crate::container::item::{Item, ItemId, ItemKind};
 use crate::container::model::Container;
 use crate::container::style::Rgb;
@@ -617,4 +618,78 @@ fn draw_fallback_icon(p: &Painter, r: D2D_RECT_F, kind: ItemKind, fg: Rgb, opaci
         (w / 24.0).max(1.0),
         color(col, 0.8 * opacity),
     );
+}
+
+/// Draw the GRID picker popup: status line, 8 × 8 matrix, hint.
+pub fn draw_picker(
+    rt: &ID2D1RenderTarget,
+    g: &Graphics,
+    picker: &GridPicker,
+    geo: &PickerGeometry,
+    dpi: u32,
+) {
+    let p = Painter { rt, g };
+    let sf = |v: f32| v * dpi as f32 / 96.0;
+    let panel = rf(geo.panel());
+    let radius = geo.radius as f32;
+    let inset = geo.inset as f32;
+    for i in 1..=geo.inset {
+        let t = i as f32 / inset;
+        let a = 0.16 * (1.0 - t) * (1.0 - t);
+        let r = inflate(panel, i as f32 - 0.5);
+        let r = D2D_RECT_F {
+            top: r.top + sf(2.0),
+            bottom: r.bottom + sf(2.0),
+            ..r
+        };
+        p.stroke_rounded(r, radius + i as f32, 1.0, color(Rgb(0, 0, 0), a));
+    }
+    p.fill_rounded(panel, radius, color(Rgb(0x2B, 0x2D, 0x31), 0.98));
+    p.stroke_rounded(
+        inflate(panel, -0.5),
+        radius,
+        1.0,
+        color(Rgb(0x45, 0x48, 0x50), 1.0),
+    );
+
+    if let Ok(fmt) = g.text_format("Segoe UI", sf(13.0), DWRITE_FONT_WEIGHT_SEMI_BOLD) {
+        let mut b = rf(geo.header_rect());
+        b.bottom -= sf(6.0);
+        p.text(
+            &picker.label(),
+            &fmt,
+            b,
+            color(Rgb(0xF2, 0xF2, 0xF2), 1.0),
+            false,
+            false,
+        );
+    }
+
+    let original = picker.original();
+    let cell_radius = sf(3.0);
+    for r in 1..=8u8 {
+        for c in 1..=8u8 {
+            let b = rf(geo.cell_rect(c, r));
+            if picker.is_highlighted(c, r) {
+                p.fill_rounded(b, cell_radius, color(ACCENT, 0.90));
+            } else {
+                p.fill_rounded(b, cell_radius, color(Rgb(0x3A, 0x3D, 0x44), 1.0));
+                if c <= original.columns() && r <= original.rows() {
+                    // Current size, shown when not covered by the selection.
+                    p.stroke_rounded(inflate(b, -0.5), cell_radius, 1.0, color(ACCENT, 0.75));
+                }
+            }
+        }
+    }
+
+    if let Ok(fmt) = g.text_format("Segoe UI", sf(11.0), DWRITE_FONT_WEIGHT_NORMAL) {
+        p.text(
+            "Entrée : valider · Échap : annuler",
+            &fmt,
+            rf(geo.footer_rect()),
+            color(Rgb(0xB8, 0xBB, 0xC2), 1.0),
+            true,
+            false,
+        );
+    }
 }

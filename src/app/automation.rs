@@ -145,6 +145,7 @@ pub fn execute(line: &str) -> String {
             }
         }
         "save" => Ok(with_app(|app| app.save_now()).map_or("busy".into(), |r| r)),
+        c if c.starts_with("picker") => crate::ui::picker::automation(c, &args, rest),
         c if c.starts_with("panel") => crate::ui::settings::automation(c, &args, rest),
         "default-grid" => Ok(format!("{:?}", GridConfig::default())),
         "quit" => {

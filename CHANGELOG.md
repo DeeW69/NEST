@@ -22,6 +22,11 @@ versionnement [SemVer](https://semver.org/lang/fr/).
   - application en temps réel ; Fermer, Annuler (restaure l'état d'ouverture),
     Réinitialiser (apparence et disposition par défaut, grille conservée) ;
   - navigation clavier (Tab, Entrée, Échap), adaptation au changement de DPI.
+- **Lot 3 — Sélecteur GRID** : popup Direct2D 8 × 8 (menu contextuel « Grille… » ou
+  bouton GRID du panneau) ; le survol prévisualise la grille sur le container en temps
+  réel ; clic ou Entrée valide ; Échap, clic à l'extérieur ou fermeture annulent et
+  restaurent grille et taille d'origine ; flèches au clavier ; taille actuelle
+  indiquée ; adapté au DPI. Les exceptions `dead_code` « TODO(V0.2 UI) » sont retirées.
 - Canal d'automatisation local (`NEST_AUTOMATION=1`, `NEST_DATA_DIR`) pour des tests
   sans simulation souris/clavier : instance isolée, captures du rendu et du panneau.
 - **GRID** — modèle de disposition interne par container (`docs/GRID.md`) :
@@ -42,6 +47,9 @@ versionnement [SemVer](https://semver.org/lang/fr/).
   modifiés depuis les contrôles sont appliqués en direct au container ; Annuler
   restaure exactement l'état initial (titre, couleur, taille 448×432) ; Réinitialiser
   et Fermer fonctionnent.
+- Sélecteur GRID : survol 6 × 2 appliqué en direct puis restauré en sortie de la
+  matrice ; Échap et perte de focus restaurent 4 × 3 et 448 × 432 ; Entrée valide 5 × 5
+  au clavier ; clic valide 2 × 5 ; grille 3 × 4 affichée correctement.
 
 ### En attente de test manuel
 - Clic réel sur ⚙, sélecteur de couleur Windows, panneau d'emojis Win + ., Tab/Échap.
