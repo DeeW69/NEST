@@ -37,6 +37,17 @@ pub fn register_classes(instance: HINSTANCE, big: HICON, small: HICON) -> Result
     Ok(())
 }
 
+/// The interface theme changed (Windows setting or user preference):
+/// redraw every open NEST window in place, without recreating it.
+pub fn on_theme_changed() {
+    let theme = crate::render::theme::current();
+    let redrawn = picker::on_theme_changed();
+    tracing::info!(
+        "theme applied: {:?} ({redrawn} window(s) redrawn)",
+        theme.kind
+    );
+}
+
 /// Keyboard navigation (Tab, Enter, Esc) for the settings panels.
 pub fn translate_dialog_message(msg: &MSG) -> bool {
     settings::open_windows()

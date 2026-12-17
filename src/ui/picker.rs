@@ -148,6 +148,16 @@ fn open_with(id: ContainerId, owner: Option<HWND>, anchor: Option<RECT>, activat
     tracing::info!("GRID picker opened for container {id} ({})", c.grid.size());
 }
 
+/// Redraw with the current theme; returns the number of windows redrawn.
+pub fn on_theme_changed() -> usize {
+    if PICKER.with(|p| p.borrow().is_some()) {
+        render();
+        1
+    } else {
+        0
+    }
+}
+
 fn clamp_to_work_area(x: i32, y: i32, w: i32, h: i32) -> (i32, i32) {
     let areas = monitors::work_areas();
     let work = areas

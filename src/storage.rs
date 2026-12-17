@@ -20,6 +20,7 @@ use crate::container::item::Item;
 use crate::container::model::{Container, ContainerId, Rect};
 use crate::container::slots::Slots;
 use crate::container::style::Style;
+use crate::render::theme::ThemeMode;
 
 pub const FILE_NAME: &str = "containers.json";
 pub const SCHEMA_VERSION: u32 = 1;
@@ -32,6 +33,15 @@ struct FileDto {
     app: String,
     #[serde(default)]
     containers: Vec<ContainerDto>,
+    #[serde(default)]
+    preferences: Preferences,
+}
+
+/// Application-wide preferences (added after V0.2.0: absent = defaults).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preferences {
+    pub theme: ThemeMode,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -132,12 +142,13 @@ impl ContainerDto {
     }
 }
 
-/// Serialise containers given front-most first.
-pub fn to_json(front_to_back: &[Container]) -> String {
+/// Serialise containers given front-most first, with the preferences.
+pub fn to_json(front_to_back: &[Container], preferences: Preferences) -> String {
     let file = FileDto {
         version: SCHEMA_VERSION,
         app: format!("NEST {}", env!("CARGO_PKG_VERSION")),
         containers: front_to_back.iter().map(ContainerDto::from).collect(),
+        preferences,
     };
     serde_json::to_string_pretty(&file).unwrap_or_default()
 }
@@ -145,6 +156,11 @@ pub fn to_json(front_to_back: &[Container]) -> String {
 /// Parse a file; containers come back front-most first. Duplicate container
 /// ids are renumbered so nothing is lost.
 pub fn from_json(text: &str) -> Result<Vec<Container>, String> {
+    parse(text).map(|(containers, _)| containers)
+}
+
+/// Containers and preferences of a file.
+pub fn parse(text: &str) -> Result<(Vec<Container>, Preferences), String> {
     let file: FileDto = serde_json::from_str(text).map_err(|e| e.to_string())?;
     if file.version > SCHEMA_VERSION {
         tracing::warn!(
@@ -152,9 +168,10 @@ pub fn from_json(text: &str) -> Result<Vec<Container>, String> {
             file.version
         );
     }
+    let preferences = file.preferences;
     let mut seen = std::collections::HashSet::new();
     let mut next = file.containers.iter().map(|c| c.id).max().unwrap_or(0) + 1;
-    Ok(file
+    let containers = file
         .containers
         .into_iter()
         .map(|mut dto| {
@@ -165,7 +182,8 @@ pub fn from_json(text: &str) -> Result<Vec<Container>, String> {
             }
             dto.into_container()
         })
-        .collect())
+        .collect();
+    Ok((containers, preferences))
 }
 
 /// Write `text` to `dir/containers.json` atomically, keeping the previous
@@ -206,6 +224,7 @@ pub enum Source {
 #[derive(Debug)]
 pub struct Loaded {
     pub containers: Vec<Container>,
+    pub preferences: Preferences,
     pub source: Source,
     /// Where an unreadable main file was moved.
     pub corrupt_moved_to: Option<PathBuf>,
@@ -247,13 +266,15 @@ pub fn load(dir: &Path) -> Loaded {
             // A crash between the temporary write and the rename leaves a
             // complete .tmp only if it parses.
             return match recover_from(&candidates(dir)) {
-                Some((containers, from)) => Loaded {
+                Some((containers, preferences, from)) => Loaded {
                     containers,
+                    preferences,
                     source: Source::Backup(from),
                     corrupt_moved_to: None,
                 },
                 None => Loaded {
                     containers: Vec::new(),
+                    preferences: Preferences::default(),
                     source: Source::Fresh,
                     corrupt_moved_to: None,
                 },
@@ -261,9 +282,10 @@ pub fn load(dir: &Path) -> Loaded {
         }
         Err(_) => String::new(),
     };
-    match from_json(&text) {
-        Ok(containers) => Loaded {
+    match parse(&text) {
+        Ok((containers, preferences)) => Loaded {
             containers,
+            preferences,
             source: Source::Main,
             corrupt_moved_to: None,
         },
@@ -272,13 +294,15 @@ pub fn load(dir: &Path) -> Loaded {
             let aside = dir.join(format!("containers.corrupt-{}.json", timestamp()));
             let moved = fs::rename(&main, &aside).ok().map(|_| aside);
             match recover_from(&candidates(dir)) {
-                Some((containers, from)) => Loaded {
+                Some((containers, preferences, from)) => Loaded {
                     containers,
+                    preferences,
                     source: Source::Backup(from),
                     corrupt_moved_to: moved,
                 },
                 None => Loaded {
                     containers: Vec::new(),
+                    preferences: Preferences::default(),
                     source: Source::Unrecoverable,
                     corrupt_moved_to: moved,
                 },
@@ -287,10 +311,10 @@ pub fn load(dir: &Path) -> Loaded {
     }
 }
 
-fn recover_from(candidates: &[PathBuf]) -> Option<(Vec<Container>, PathBuf)> {
+fn recover_from(candidates: &[PathBuf]) -> Option<(Vec<Container>, Preferences, PathBuf)> {
     candidates.iter().find_map(|p| {
         let text = fs::read_to_string(p).ok()?;
-        from_json(&text).ok().map(|c| (c, p.clone()))
+        parse(&text).ok().map(|(c, prefs)| (c, prefs, p.clone()))
     })
 }
 
@@ -346,7 +370,7 @@ mod tests {
 
     #[test]
     fn round_trip_keeps_everything_and_the_order() {
-        let text = to_json(&sample());
+        let text = to_json(&sample(), Preferences::default());
         let back = from_json(&text).unwrap();
         assert_eq!(back, sample());
         assert!(text.contains("\"columns\": 3") && text.contains("\"rows\": 4"));
@@ -366,6 +390,18 @@ mod tests {
     }
 
     #[test]
+    fn preferences_round_trip_and_default_when_absent() {
+        let prefs = Preferences {
+            theme: ThemeMode::Light,
+        };
+        let text = to_json(&sample(), prefs);
+        assert!(text.contains("\"theme\": \"light\""));
+        assert_eq!(parse(&text).unwrap().1, prefs);
+        // Files written by V0.2.0 have no preferences: System theme.
+        let old = r#"{"version":1,"containers":[]}"#;
+        assert_eq!(parse(old).unwrap().1.theme, ThemeMode::System);
+    }
+    #[test]
     fn invalid_grid_is_rejected_not_silently_changed() {
         let text = r#"{"version":1,"containers":[{"id":1,"grid":{"columns":9,"rows":3}}]}"#;
         assert!(from_json(text).is_err());
@@ -374,8 +410,8 @@ mod tests {
     #[test]
     fn atomic_save_keeps_a_backup_and_loads() {
         let dir = temp_dir("atomic");
-        save_atomic(&dir, &to_json(&sample()[..1])).unwrap();
-        save_atomic(&dir, &to_json(&sample())).unwrap();
+        save_atomic(&dir, &to_json(&sample()[..1], Preferences::default())).unwrap();
+        save_atomic(&dir, &to_json(&sample(), Preferences::default())).unwrap();
         assert!(!dir.join("containers.json.tmp").exists());
         let bak = fs::read_to_string(dir.join("containers.json.bak")).unwrap();
         assert_eq!(from_json(&bak).unwrap().len(), 1);
@@ -388,8 +424,8 @@ mod tests {
     #[test]
     fn corrupt_file_is_moved_aside_and_the_backup_is_used() {
         let dir = temp_dir("corrupt");
-        save_atomic(&dir, &to_json(&sample())).unwrap();
-        save_atomic(&dir, &to_json(&sample())).unwrap();
+        save_atomic(&dir, &to_json(&sample(), Preferences::default())).unwrap();
+        save_atomic(&dir, &to_json(&sample(), Preferences::default())).unwrap();
         fs::write(dir.join(FILE_NAME), "{ not json").unwrap();
         let loaded = load(&dir);
         assert!(matches!(loaded.source, Source::Backup(_)));
@@ -414,7 +450,7 @@ mod tests {
     #[test]
     fn session_backups_are_capped() {
         let dir = temp_dir("backups");
-        save_atomic(&dir, &to_json(&sample())).unwrap();
+        save_atomic(&dir, &to_json(&sample(), Preferences::default())).unwrap();
         for i in 0..8 {
             fs::create_dir_all(backups_dir(&dir)).unwrap();
             fs::write(

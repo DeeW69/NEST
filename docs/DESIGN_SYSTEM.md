@@ -69,3 +69,31 @@ la souris, pas clavier, HSV ↔ RGB, cases de palette, segments) sont purs et te
 
 Le focus clavier est signalé par un anneau de 2 px (couleur du texte) à 2 px du
 contrôle.
+
+## Adaptive Theme Engine (`render/theme/`)
+
+| Mode | Comportement |
+|---|---|
+| `System` (défaut) | suit le thème des **applications** Windows : `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme` (0 = sombre, 1 = clair), **lecture seule** |
+| `Light` / `Dark` | thème forcé |
+
+- **Secours** si la valeur est absente ou illisible : `SystemUsesLightTheme`, puis
+  sombre (identité de référence de NEST, celle du sélecteur GRID).
+- **Contraste élevé** : prioritaire sur tous les modes ; la palette est construite à
+  partir des couleurs système (`GetSysColor`).
+- **Détection** : `WM_SETTINGCHANGE` (dont `ImmersiveColorSet`) et
+  `WM_SYSCOLORCHANGE` reçus par la fenêtre principale (fenêtre de premier niveau
+  cachée, qui reçoit les diffusions). Aucune scrutation : à chaque message, deux
+  valeurs du registre sont relues. Si le thème effectif change, les fenêtres
+  ouvertes sont redessinées sur place (pas de recréation, pas de redémarrage).
+- **Préférence persistante** : `preferences.theme` dans `containers.json` (champ
+  ajouté avec valeur par défaut : les fichiers V0.2.0 restent lisibles).
+- **Choix** : zone de notification › Thème de l'interface (Système / Clair /
+  Sombre), et panneau de paramètres.
+- NEST ne modifie jamais le thème Windows ni le registre.
+- Les couleurs des containers ne dépendent pas du thème.
+
+Tests : `resolve` (pur) couvre le suivi du système, le secours, les modes forcés et le
+contraste élevé. Sur instance isolée, `theme-simulate` remplace la *lecture* de
+`AppsUseLightTheme` et envoie le vrai `WM_SETTINGCHANGE` : le changement est appliqué
+sans redémarrage. Un vrai changement du thème Windows reste un test manuel.

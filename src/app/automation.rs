@@ -290,12 +290,49 @@ pub fn execute(line: &str) -> String {
         },
         "desktop" => Ok(format!("{:?}", crate::shell::organize::desktop_dir())),
         "save" => Ok(with_app(|app| app.save_now()).map_or("busy".into(), |r| r)),
+        "theme" => Ok(crate::render::theme::describe()),
+        "theme-set" => {
+            use crate::render::theme::ThemeMode;
+            let mode = match args.first().copied() {
+                Some("system") => ThemeMode::System,
+                Some("light") => ThemeMode::Light,
+                Some("dark") => ThemeMode::Dark,
+                _ => return "error: theme-set system|light|dark".into(),
+            };
+            super::set_theme_mode(mode);
+            Ok(crate::render::theme::describe())
+        }
+        "theme-simulate" => {
+            // Simulates the AppsUseLightTheme value (the real registry is
+            // never written), then sends the real WM_SETTINGCHANGE message.
+            let value = match args.first().copied() {
+                Some("light") => Some(Some(true)),
+                Some("dark") => Some(Some(false)),
+                Some("absent") => Some(None),
+                Some("off") => None,
+                _ => return "error: theme-simulate light|dark|absent|off".into(),
+            };
+            crate::render::theme::system::set_override(value);
+            // SendMessage: a pointer parameter below WM_USER cannot be posted.
+            unsafe {
+                windows::Win32::UI::WindowsAndMessaging::SendMessageW(
+                    super::main_hwnd(),
+                    windows::Win32::UI::WindowsAndMessaging::WM_SETTINGCHANGE,
+                    windows::Win32::Foundation::WPARAM(0),
+                    windows::Win32::Foundation::LPARAM(
+                        windows::core::w!("ImmersiveColorSet").as_ptr() as isize,
+                    ),
+                );
+            }
+            Ok(crate::render::theme::describe())
+        }
         c if c.starts_with("picker") => crate::ui::picker::automation(c, &args, rest),
         c if c.starts_with("panel") => crate::ui::settings::automation(c, &args, rest),
         "default-grid" => Ok(format!("{:?}", GridConfig::default())),
         "quit" => {
+            // SendMessage: a pointer parameter below WM_USER cannot be posted.
             unsafe {
-                let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                windows::Win32::UI::WindowsAndMessaging::SendMessageW(
                     super::main_hwnd(),
                     windows::Win32::UI::WindowsAndMessaging::WM_CLOSE,
                     windows::Win32::Foundation::WPARAM(0),

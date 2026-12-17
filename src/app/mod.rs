@@ -11,6 +11,7 @@ pub(crate) mod automation;
 pub(crate) mod drag;
 mod view;
 
+use crate::render::theme::{self, ThemeMode};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
@@ -29,8 +30,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PBT_APMRESUMESUSPEND, SM_CXICON, SM_CXSMICON, SW_HIDE, SW_SHOWNOACTIVATE, TPM_RETURNCMD,
     TPM_RIGHTBUTTON, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CONTEXTMENU,
     WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_LBUTTONDBLCLK, WM_NULL,
-    WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW,
-    WS_OVERLAPPED,
+    WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_TIMER, WNDCLASSEXW,
+    WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
 
 use crate::container::geometry::HitState;
@@ -82,6 +83,9 @@ mod cmd {
     pub const GRID: u32 = 207;
 
     pub const RESTORE_ALL: u32 = 109;
+    pub const THEME_SYSTEM: u32 = 110;
+    pub const THEME_LIGHT: u32 = 111;
+    pub const THEME_DARK: u32 = 112;
 }
 
 /// Work to do once the application state is released.
@@ -747,6 +751,7 @@ impl App {
     fn load_configuration(&mut self) -> Option<String> {
         use crate::storage::Source;
         let loaded = crate::storage::load(&self.data_dir);
+        crate::render::theme::set_mode(loaded.preferences.theme);
         let mut containers = loaded.containers;
         let desktop = crate::shell::organize::desktop_dir();
         let repairs = crate::shell::organize::reconcile(
@@ -807,7 +812,10 @@ impl App {
         unsafe {
             let _ = KillTimer(self.main, TIMER_SAVE);
         }
-        let json = crate::storage::to_json(&self.persisted_containers());
+        let preferences = crate::storage::Preferences {
+            theme: crate::render::theme::mode(),
+        };
+        let json = crate::storage::to_json(&self.persisted_containers(), preferences);
         match crate::storage::save_atomic(&self.data_dir, &json) {
             Ok(()) => {
                 if !self.persist_ok {
@@ -874,6 +882,7 @@ pub(crate) struct MenuEntry {
     pub id: u32,
     pub label: String,
     pub enabled: bool,
+    pub checked: bool,
     pub submenu: Vec<MenuEntry>,
 }
 
@@ -883,7 +892,15 @@ impl MenuEntry {
             id,
             label: label.into(),
             enabled: true,
+            checked: false,
             submenu: Vec::new(),
+        }
+    }
+
+    pub fn check(id: u32, label: impl Into<String>, checked: bool) -> Self {
+        Self {
+            checked,
+            ..Self::item(id, label)
         }
     }
 
@@ -911,11 +928,14 @@ unsafe fn build_menu(entries: &[MenuEntry]) -> Option<HMENU> {
     let menu = CreatePopupMenu().ok()?;
     for e in entries {
         let wide: Vec<u16> = e.label.encode_utf16().chain(Some(0)).collect();
-        let grayed = if e.enabled {
+        let mut grayed = if e.enabled {
             MF_STRING
         } else {
             MF_STRING | MF_GRAYED
         };
+        if e.checked {
+            grayed |= windows::Win32::UI::WindowsAndMessaging::MF_CHECKED;
+        }
         if !e.submenu.is_empty() || (e.id == 0 && !e.label.is_empty()) {
             let sub = build_menu(&e.submenu)?;
             let _ = AppendMenuW(
@@ -1100,6 +1120,48 @@ pub fn add_paths(
     .unwrap_or(0)
 }
 
+/// "Thème de l'interface" submenu (the current mode is checked).
+fn theme_menu() -> MenuEntry {
+    let mode = theme::mode();
+    let system = match theme::resolve(ThemeMode::System, &theme::system::read()).kind {
+        theme::ThemeKind::Light => "clair",
+        theme::ThemeKind::Dark => "sombre",
+        theme::ThemeKind::HighContrast => "contraste élevé",
+    };
+    let entries = ThemeMode::ALL
+        .iter()
+        .map(|&m| {
+            let (id, label) = match m {
+                ThemeMode::System => (
+                    cmd::THEME_SYSTEM,
+                    format!("{} (actuellement : {system})", m.label()),
+                ),
+                ThemeMode::Light => (cmd::THEME_LIGHT, m.label().to_string()),
+                ThemeMode::Dark => (cmd::THEME_DARK, m.label().to_string()),
+            };
+            MenuEntry::check(id, label, m == mode)
+        })
+        .collect();
+    MenuEntry::submenu("Thème de l'interface", entries)
+}
+
+/// Change the interface theme preference: persisted, applied to the open
+/// windows without restarting. Container colours are not affected.
+pub fn set_theme_mode(mode: ThemeMode) {
+    let changed = theme::set_mode(mode);
+    with_app(|app| app.schedule_save());
+    if changed {
+        crate::ui::on_theme_changed();
+    }
+}
+
+/// Windows settings changed: re-read the theme, redraw if it changed.
+fn on_system_theme_event() {
+    if theme::refresh() {
+        crate::ui::on_theme_changed();
+    }
+}
+
 fn show_tray_menu() {
     let entries = vec![
         MenuEntry::item(cmd::NEW, "Créer un container"),
@@ -1126,6 +1188,7 @@ fn show_tray_menu() {
             )
         },
         MenuEntry::separator(),
+        theme_menu(),
         MenuEntry::item(cmd::ABOUT, "À propos de NEST"),
         MenuEntry::separator(),
         MenuEntry::item(cmd::QUIT, "Quitter NEST"),
@@ -1141,6 +1204,9 @@ fn show_tray_menu() {
         cmd::QUIT => unsafe {
             let _ = DestroyWindow(main_hwnd());
         },
+        cmd::THEME_SYSTEM => set_theme_mode(ThemeMode::System),
+        cmd::THEME_LIGHT => set_theme_mode(ThemeMode::Light),
+        cmd::THEME_DARK => set_theme_mode(ThemeMode::Dark),
         cmd::RESTORE_ALL => {
             if confirm(&format!(
                 "Remettre sur le bureau les {} raccourci(s) rangé(s) par NEST ?\n\nIls restent affichés dans leurs containers, comme simples références.",
@@ -1245,6 +1311,15 @@ unsafe extern "system" fn main_wndproc(
         }
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
             let _ = SetTimer(hwnd, TIMER_RESCUE, 500, None);
+            if msg == WM_SETTINGCHANGE {
+                // "ImmersiveColorSet" (app theme), SPI_SETHIGHCONTRAST and
+                // others: re-reading two registry values is cheap.
+                on_system_theme_event();
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_SYSCOLORCHANGE => {
+            on_system_theme_event();
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         WM_POWERBROADCAST => {
