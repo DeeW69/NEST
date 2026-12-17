@@ -12,7 +12,8 @@
 /// Identifier of an item (shortcut, file, folder…). Items arrive in V0.3.
 pub type ItemId = u64;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
 pub struct Slots {
     cells: Vec<Option<ItemId>>,
 }

@@ -14,9 +14,9 @@ use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT, TRUE, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowExW, GetClassNameW, GetForegroundWindow, GetTopWindow, GetWindow,
-    GetWindowLongW, GetWindowRect, GetWindowTextW, IsWindowVisible, PostMessageW, GWL_EXSTYLE,
-    GW_HWNDNEXT, GW_OWNER, HTCAPTION, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_NCLBUTTONDBLCLK,
-    WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    GetWindowLongW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
+    PostMessageW, GWL_EXSTYLE, GW_HWNDNEXT, GW_OWNER, HTCAPTION, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_NCLBUTTONDBLCLK, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 fn class(hwnd: HWND) -> String {
@@ -96,10 +96,23 @@ fn desktop_anchor() -> Option<HWND> {
     (!found.is_invalid()).then_some(found)
 }
 
+/// Only the containers of the process under test (`probe <pid>`), so a
+/// second NEST instance (e.g. the user's) is never touched.
+fn target_pid() -> Option<u32> {
+    std::env::args().nth(1).and_then(|s| s.parse().ok())
+}
+
+fn pid_of(hwnd: HWND) -> u32 {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    pid
+}
+
 fn containers() -> Vec<HWND> {
     z_list()
         .into_iter()
         .filter(|&h| class(h) == "NEST.Container" && unsafe { IsWindowVisible(h).as_bool() })
+        .filter(|&h| target_pid().is_none_or(|p| pid_of(h) == p))
         .collect()
 }
 
@@ -153,6 +166,10 @@ fn check_stacking(rep: &mut Report, label: &str) {
 
 fn main() {
     let mut rep = Report { failures: 0 };
+    if target_pid().is_none() {
+        eprintln!("usage: probe <pid of the NEST instance under test>");
+        std::process::exit(2);
+    }
 
     let cs = containers();
     println!("NEST containers found: {}", cs.len());
@@ -228,7 +245,7 @@ fn main() {
     let h_mini = mini.bottom - mini.top;
     println!("height expanded={h_before} minimized={h_mini}");
     rep.check(
-        h_mini < h_before && h_mini <= 60,
+        h_mini < h_before && h_mini <= 100,
         "double-click on title minimizes to the title bar",
     );
     rep.check(

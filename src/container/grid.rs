@@ -11,6 +11,8 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 pub const GRID_MIN: u8 = 1;
 pub const GRID_MAX: u8 = 8;
 
@@ -18,7 +20,7 @@ pub const GRID_MAX: u8 = 8;
 /// never shrinks icons below this; it scrolls instead.
 pub const MIN_ICON_SIZE: u16 = 24;
 /// Largest configurable icon edge, in logical pixels.
-pub const MAX_ICON_SIZE: u16 = 256;
+pub const MAX_ICON_SIZE: u16 = 96;
 /// Label area under an icon when names are shown (logical pixels).
 const LABEL_GAP: u16 = 4;
 const LABEL_HEIGHT: u16 = 32; // two lines of ~9 pt text
@@ -112,7 +114,8 @@ impl fmt::Display for GridSize {
 /// Persisted in V0.4 as
 /// `"grid": { "columns": 4, "rows": 3, "auto_resize": true, ... }`.
 /// Spacing values are logical pixels (96 DPI) and scaled at layout time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "RawGridConfig", into = "RawGridConfig")]
 pub struct GridConfig {
     size: GridSize,
     /// `true`: Auto Resize (container fits the grid). `false`: Fixed Size.
@@ -259,6 +262,57 @@ impl GridConfig {
     }
 }
 
+/// JSON shape of [`GridConfig`]; converting back validates every range.
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
+struct RawGridConfig {
+    columns: u8,
+    rows: u8,
+    auto_resize: bool,
+    icon_size: u16,
+    spacing_x: u16,
+    spacing_y: u16,
+    padding: u16,
+    show_labels: bool,
+}
+
+impl Default for RawGridConfig {
+    fn default() -> Self {
+        GridConfig::default().into()
+    }
+}
+
+impl From<GridConfig> for RawGridConfig {
+    fn from(g: GridConfig) -> Self {
+        Self {
+            columns: g.columns(),
+            rows: g.rows(),
+            auto_resize: g.auto_resize,
+            icon_size: g.icon_size,
+            spacing_x: g.spacing_x,
+            spacing_y: g.spacing_y,
+            padding: g.padding,
+            show_labels: g.show_labels,
+        }
+    }
+}
+
+impl TryFrom<RawGridConfig> for GridConfig {
+    type Error = GridError;
+    fn try_from(r: RawGridConfig) -> Result<Self, GridError> {
+        let mut g = GridConfig::new(r.columns, r.rows, r.auto_resize)?;
+        g.set_icon_size(r.icon_size)?;
+        g.spacing_x = r.spacing_x.min(MAX_SPACING);
+        g.spacing_y = r.spacing_y.min(MAX_SPACING);
+        g.padding = r.padding.min(MAX_SPACING);
+        g.show_labels = r.show_labels;
+        Ok(g)
+    }
+}
+
+/// Upper bound for spacing and padding (logical pixels).
+pub const MAX_SPACING: u16 = 48;
+
 /// Logical (96 DPI) → physical pixels, rounded.
 pub fn scale(logical: u32, dpi: u32) -> i32 {
     ((u64::from(logical) * u64::from(dpi) + 48) / 96) as i32
@@ -340,6 +394,21 @@ mod tests {
             assert_eq!(s.capacity(), s.columns() as usize * s.rows() as usize);
         }
         assert_eq!(all.iter().map(|s| s.capacity()).max(), Some(64));
+    }
+
+    #[test]
+    fn json_roundtrip_and_validation() {
+        let g = GridConfig::new(4, 3, true).unwrap();
+        let json = serde_json::to_string(&g).unwrap();
+        assert!(json.contains("\"columns\":4") && json.contains("\"rows\":3"));
+        assert_eq!(serde_json::from_str::<GridConfig>(&json).unwrap(), g);
+        // The example from the specification, other fields defaulted.
+        let spec: GridConfig =
+            serde_json::from_str(r#"{"columns":4,"rows":3,"auto_resize":true}"#).unwrap();
+        assert_eq!(spec, g);
+        assert!(serde_json::from_str::<GridConfig>(r#"{"columns":9,"rows":3}"#).is_err());
+        assert!(serde_json::from_str::<GridConfig>(r#"{"columns":2,"rows":0}"#).is_err());
+        assert!(serde_json::from_str::<GridConfig>(r#"{"icon_size":500}"#).is_err());
     }
 
     #[test]

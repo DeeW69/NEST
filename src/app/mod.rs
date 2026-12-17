@@ -4,7 +4,12 @@
 //! window procedures reach it through [`with_app`], which uses `try_borrow_mut`
 //! so that messages re-entering synchronously (e.g. WM_WINDOWPOSCHANGED sent
 //! from inside our own SetWindowPos) are skipped instead of panicking. Modal
-//! loops (menus, message boxes) are always run with the state released.
+//! loops (menus, dialogs) always run with the state released: input handlers
+//! return an [`Action`] that is performed afterwards.
+
+mod automation;
+mod drag;
+mod view;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -20,24 +25,33 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
     SetForegroundWindow, SetTimer, ShowWindow, TrackPopupMenu, TranslateMessage,
     EVENT_SYSTEM_FOREGROUND, HICON, HMENU, IDYES, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
-    MB_YESNO, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PBT_APMRESUMEAUTOMATIC,
+    MB_YESNO, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, PBT_APMRESUMEAUTOMATIC,
     PBT_APMRESUMESUSPEND, SM_CXICON, SM_CXSMICON, SW_HIDE, SW_SHOWNOACTIVATE, TPM_RETURNCMD,
     TPM_RIGHTBUTTON, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CONTEXTMENU,
-    WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK, WM_NULL, WM_POWERBROADCAST, WM_RBUTTONUP,
-    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+    WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK, WM_NULL, WM_POWERBROADCAST,
+    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
 
+use crate::container::geometry::HitState;
+use crate::container::item::ItemId;
 use crate::container::manager::ContainerManager;
-use crate::container::model::{ContainerId, Rect};
-use crate::container::window::{self as cwin, Metrics};
+use crate::container::model::{Container, ContainerId, Rect};
+use crate::container::style::Style;
+use crate::container::window::{self as cwin, Mouse};
 use crate::desktop::integration::{self, IntegrationMode};
 use crate::desktop::monitors;
+use crate::shell::icons::IconStore;
 use crate::system::{icon, tray::TrayIcon};
+
+use drag::InternalDrag;
+use view::View;
 
 const MAIN_CLASS: PCWSTR = w!("NEST.Main");
 const WM_APP_TRAY: u32 = WM_APP + 1;
 /// wParam: foreground HWND that triggered the request (0 if none).
 const WM_APP_RESTACK: u32 = WM_APP + 2;
+/// Icons finished extracting on the worker thread.
+pub const WM_APP_ICONS_READY: u32 = WM_APP + 3;
 
 const TIMER_RESTACK: usize = 1;
 const TIMER_RESCUE: usize = 2;
@@ -53,7 +67,6 @@ mod cmd {
     pub const UNLOCK_ALL: u32 = 106;
     pub const ABOUT: u32 = 107;
     pub const QUIT: u32 = 108;
-    pub const SETTINGS: u32 = 109;
 
     pub const TOGGLE_MIN: u32 = 200;
     pub const TOGGLE_LOCK: u32 = 201;
@@ -61,27 +74,34 @@ mod cmd {
     pub const BACK: u32 = 203;
     pub const DUPLICATE: u32 = 204;
     pub const DELETE: u32 = 205;
+    pub const SETTINGS: u32 = 206;
+    pub const GRID: u32 = 207;
 }
 
-/// Read-only snapshot used by painting and hit-testing.
-#[derive(Debug, Clone)]
-pub struct ContainerView {
-    pub title: String,
-    pub minimized: bool,
-    pub locked: bool,
+/// Work to do once the application state is released.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    OpenSettings(ContainerId),
+    OpenGridPicker(ContainerId),
+    /// Container context menu; the slot under the cursor, if any.
+    ContainerMenu(ContainerId, Option<usize>),
+    ItemMenu(ContainerId, ItemId),
+    Launch(ItemId),
 }
 
 pub struct App {
     instance: HINSTANCE,
     main: HWND,
     manager: ContainerManager,
-    windows: HashMap<ContainerId, HWND>,
+    views: HashMap<ContainerId, View>,
     mode: IntegrationMode,
     visible: bool,
     tray: TrayIcon,
-    icons: [HICON; 2],
+    app_icons: [HICON; 2],
     hook: HWINEVENTHOOK,
     created_count: i32,
+    icons: IconStore,
+    drag: Option<InternalDrag>,
 }
 
 thread_local! {
@@ -91,13 +111,17 @@ thread_local! {
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
 }
 
-fn main_hwnd() -> HWND {
+pub fn main_hwnd() -> HWND {
     HWND(MAIN_HWND.with(Cell::get) as *mut _)
+}
+
+pub fn instance() -> HINSTANCE {
+    unsafe { GetModuleHandleW(None).map(Into::into).unwrap_or_default() }
 }
 
 /// Run `f` on the application state, unless it is already borrowed
 /// (re-entrant message) or not yet initialised.
-fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+pub(crate) fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|cell| {
         let mut guard = cell.try_borrow_mut().ok()?;
         guard.as_mut().map(f)
@@ -108,16 +132,30 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 // Entry points used by container windows.
 // ---------------------------------------------------------------------------
 
-pub fn container_view(id: ContainerId) -> Option<ContainerView> {
+pub fn hit_state(id: ContainerId) -> Option<(Style, HitState)> {
+    with_app(|app| app.hit_state_of(id)).flatten()
+}
+
+pub fn render(id: ContainerId) {
+    if with_app(|app| app.render(id)).is_none() {
+        // State busy (re-entrant call): try again on the next pump.
+        if let Some(hwnd) = view_hwnd(id) {
+            cwin::request_render(hwnd);
+        }
+    }
+}
+
+fn view_hwnd(id: ContainerId) -> Option<HWND> {
     APP.with(|cell| {
         let guard = cell.try_borrow().ok()?;
-        let c = guard.as_ref()?.manager.get(id)?;
-        Some(ContainerView {
-            title: c.title.clone(),
-            minimized: c.minimized,
-            locked: c.locked,
-        })
+        guard.as_ref()?.views.get(&id).map(|v| v.hwnd)
     })
+}
+
+pub fn on_mouse(id: ContainerId, ev: Mouse) {
+    if let Some(Some(action)) = with_app(|app| app.mouse(id, ev)) {
+        perform(action);
+    }
 }
 
 /// A container was clicked: bring it in front of the other containers
@@ -137,97 +175,55 @@ pub fn toggle_minimized(id: ContainerId) {
 pub fn on_window_rect_changed(id: ContainerId, rect: Rect) {
     with_app(|app| {
         if let Some(c) = app.manager.get_mut(id) {
-            c.set_rect_from_window(rect);
+            if c.rect != rect {
+                c.set_rect_from_window(rect);
+            }
         }
     });
 }
 
 pub fn on_dpi_changed(id: ContainerId, suggested: Rect) {
-    let hwnd = with_app(|app| app.windows.get(&id).copied()).flatten();
-    let Some(hwnd) = hwnd else { return };
-    // Title-bar height depends on the new DPI; read it once the window is there.
+    let Some(hwnd) = view_hwnd(id) else { return };
     cwin::apply_rect(hwnd, suggested);
     with_app(|app| {
-        let title_h = Metrics::for_window(hwnd).title_height;
         if let Some(c) = app.manager.get_mut(id) {
-            if c.minimized {
-                c.rect = Rect {
-                    height: title_h,
-                    ..suggested
-                };
-                cwin::apply_rect(hwnd, c.rect);
-            } else {
-                c.set_rect_from_window(suggested);
-            }
+            c.set_rect_from_window(suggested);
         }
+        app.relayout(id);
     });
 }
 
-pub fn show_container_menu(id: ContainerId) {
-    let Some(view) = container_view(id) else {
-        return;
-    };
-    let items: [(u32, &str, bool); 8] = [
-        (
-            cmd::TOGGLE_MIN,
-            if view.minimized {
-                "Déployer"
-            } else {
-                "Minimiser"
-            },
-            true,
-        ),
-        (
-            cmd::TOGGLE_LOCK,
-            if view.locked {
-                "Déverrouiller"
-            } else {
-                "Verrouiller"
-            },
-            true,
-        ),
-        (0, "", true),
-        (cmd::FRONT, "Premier plan (entre containers)", true),
-        (cmd::BACK, "Arrière-plan (entre containers)", true),
-        (0, "", true),
-        (cmd::DUPLICATE, "Dupliquer", true),
-        (cmd::DELETE, "Supprimer le container…", true),
-    ];
-    let Some(choice) = track_menu(&items) else {
-        return;
-    };
-    match choice {
-        cmd::TOGGLE_MIN => toggle_minimized(id),
-        cmd::TOGGLE_LOCK => {
-            with_app(|app| app.update(id, |c| c.locked = !c.locked));
-        }
-        cmd::FRONT => focus_container(id),
-        cmd::BACK => {
-            with_app(|app| {
-                if app.manager.send_to_back(id) {
-                    app.restack();
-                }
-            });
-        }
-        cmd::DUPLICATE => {
-            with_app(|app| app.duplicate(id));
-        }
-        cmd::DELETE => {
-            let main = with_app(|app| app.main).unwrap_or_default();
-            let answer = unsafe {
-                MessageBoxW(
-                    main,
-                    w!("Supprimer ce container ?\n\nSeul le container est supprimé : aucun fichier, raccourci ou application n'est touché."),
-                    w!("NEST"),
-                    MB_YESNO | MB_ICONWARNING,
-                )
-            };
-            if answer == IDYES {
-                with_app(|app| app.delete(id));
+/// Run an action with the state released.
+pub fn perform(action: Action) {
+    match action {
+        Action::OpenSettings(id) => crate::ui::settings::open(id),
+        Action::OpenGridPicker(id) => crate::ui::picker::open(id, None),
+        Action::ContainerMenu(id, slot) => show_container_menu(id, slot),
+        Action::ItemMenu(id, item) => show_item_menu(id, item),
+        Action::Launch(item) => {
+            if let Some(path) = with_app(|app| app.item_path(item)).flatten() {
+                crate::shell::launch::open(&path);
             }
         }
-        _ => {}
     }
+}
+
+// ---------------------------------------------------------------------------
+// Public API used by the settings panel, the GRID picker, drag-and-drop.
+// ---------------------------------------------------------------------------
+
+/// Read a container (snapshot).
+pub fn container(id: ContainerId) -> Option<Container> {
+    with_app(|app| app.manager.get(id).cloned()).flatten()
+}
+
+/// Modify a container, then re-layout, re-render and schedule a save.
+pub fn update_container(id: ContainerId, f: impl FnOnce(&mut Container)) {
+    with_app(|app| app.update(id, f));
+}
+
+pub fn container_hwnd(id: ContainerId) -> Option<HWND> {
+    view_hwnd(id)
 }
 
 // ---------------------------------------------------------------------------
@@ -236,7 +232,18 @@ pub fn show_container_menu(id: ContainerId) {
 
 impl App {
     fn hwnd_of(&self, id: ContainerId) -> Option<HWND> {
-        self.windows.get(&id).copied()
+        self.views.get(&id).map(|v| v.hwnd)
+    }
+
+    fn item_path(&self, item: ItemId) -> Option<String> {
+        let owner = self.manager.owner_of(item)?;
+        Some(
+            self.manager
+                .get(owner)?
+                .item(item)?
+                .effective_path()
+                .to_string(),
+        )
     }
 
     /// Re-detect the desktop anchor and re-apply the Z-order.
@@ -264,8 +271,7 @@ impl App {
 
     fn next_default_rect(&mut self) -> Rect {
         let scale = |v: i32| v * unsafe { GetDpiForSystem() } as i32 / 96;
-        let areas = monitors::work_areas();
-        let work = areas
+        let work = monitors::work_areas()
             .iter()
             .find(|a| a.primary)
             .map(|a| a.work)
@@ -275,28 +281,34 @@ impl App {
         Rect::new(
             work.x + scale(96) + step,
             work.y + scale(96) + step,
+            scale(360),
             scale(320),
-            scale(220),
         )
     }
 
     fn create_container(&mut self, title: &str, rect: Option<Rect>) -> Option<ContainerId> {
         let rect = rect.unwrap_or_else(|| self.next_default_rect());
         let id = self.manager.create(title, rect);
-        self.attach_window(id)
+        let id = self.attach_window(id)?;
+        self.relayout(id);
+        Some(id)
     }
 
     fn attach_window(&mut self, id: ContainerId) -> Option<ContainerId> {
         let rect = self.manager.get(id)?.rect;
         match cwin::create(self.instance, id, rect) {
             Ok(hwnd) => {
-                self.windows.insert(id, hwnd);
+                let tooltip = cwin::create_tooltip(self.instance, hwnd);
+                self.views.insert(id, View::new(hwnd, tooltip));
+                crate::shell::dragdrop::register(hwnd, id);
+                self.render(id);
                 if self.visible {
                     unsafe {
                         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                     }
                 }
                 self.restack();
+                self.request_icons(id);
                 tracing::info!("container {id} created at {rect:?}");
                 Some(id)
             }
@@ -316,47 +328,78 @@ impl App {
     }
 
     fn delete(&mut self, id: ContainerId) {
-        self.manager.remove(id);
-        if let Some(hwnd) = self.windows.remove(&id) {
+        if let Some(c) = self.manager.remove(id) {
+            // Organised shortcuts go back to the desktop: never lost.
+            for item in &c.items {
+                crate::shell::organize::restore_quietly(item);
+            }
+        }
+        if let Some(view) = self.views.remove(&id) {
+            crate::shell::dragdrop::revoke(view.hwnd);
             unsafe {
-                let _ = DestroyWindow(hwnd);
+                let _ = DestroyWindow(view.hwnd);
             }
         }
         tracing::info!("container {id} deleted");
     }
 
-    /// Modify a container's model and repaint it.
-    fn update(&mut self, id: ContainerId, f: impl FnOnce(&mut crate::container::model::Container)) {
+    /// Modify a container's model, re-layout and repaint it.
+    fn update(&mut self, id: ContainerId, f: impl FnOnce(&mut Container)) {
         if let Some(c) = self.manager.get_mut(id) {
             f(c);
+            c.style = c.style.sanitized();
         }
-        if let Some(hwnd) = self.hwnd_of(id) {
-            unsafe {
-                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(hwnd, None, true);
-            }
+        self.relayout(id);
+        self.request_icons(id);
+        self.request_render(id);
+    }
+
+    /// Recompute the window size from GRID (Auto Resize), the minimized
+    /// height and the chrome; apply it if it changed.
+    fn relayout(&mut self, id: ContainerId) {
+        let Some(hwnd) = self.hwnd_of(id) else { return };
+        let m = cwin::metrics(hwnd);
+        let Some(c) = self.manager.get_mut(id) else {
+            return;
+        };
+        let (cw, ch) = m.chrome(&c.style);
+        let grid = c.grid;
+        c.apply_grid(grid, cw, ch, m.dpi);
+        if c.minimized {
+            c.rect.height = m.collapsed_height(&c.style);
         }
+        c.rect.width = c.rect.width.max(m.min_width());
+        let rect = c.rect;
+        if cwin::window_size(hwnd) != (rect.width, rect.height) {
+            cwin::apply_rect(hwnd, rect);
+        }
+        self.request_render(id);
     }
 
     fn set_minimized(&mut self, id: ContainerId, minimized: Option<bool>) {
         let Some(hwnd) = self.hwnd_of(id) else { return };
-        let title_h = Metrics::for_window(hwnd).title_height;
+        let m = cwin::metrics(hwnd);
         let Some(c) = self.manager.get_mut(id) else {
             return;
         };
+        let collapsed = m.collapsed_height(&c.style);
         match minimized {
             Some(true) => {
-                c.minimize(title_h);
+                c.minimize(collapsed);
             }
             Some(false) => {
                 c.restore();
             }
-            None => c.toggle_minimized(title_h),
+            None => c.toggle_minimized(collapsed),
+        }
+        if !c.minimized {
+            if let Some(v) = self.views.get_mut(&id) {
+                v.temp_expanded = false;
+            }
         }
         let rect = c.rect;
         cwin::apply_rect(hwnd, rect);
-        unsafe {
-            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(hwnd, None, true);
-        }
+        self.request_render(id);
     }
 
     fn toggle_minimized(&mut self, id: ContainerId) {
@@ -372,9 +415,9 @@ impl App {
 
     fn set_visible(&mut self, visible: bool) {
         self.visible = visible;
-        for hwnd in self.windows.values() {
+        for v in self.views.values() {
             unsafe {
-                let _ = ShowWindow(*hwnd, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+                let _ = ShowWindow(v.hwnd, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
             }
         }
         if visible {
@@ -390,18 +433,38 @@ impl App {
             let Some(hwnd) = self.hwnd_of(id) else {
                 continue;
             };
-            let m = Metrics::for_window(hwnd);
+            let m = cwin::metrics(hwnd);
             let Some(c) = self.manager.get_mut(id) else {
                 continue;
             };
-            if let Some(new_rect) =
-                monitors::rescue_position(c.rect, m.title_height, m.scale(32), &areas)
+            let title_h = m.collapsed_height(&c.style);
+            if let Some(new_rect) = monitors::rescue_position(c.rect, title_h, m.scale(32), &areas)
             {
                 tracing::info!("container {id} rescued from {:?} to {new_rect:?}", c.rect);
                 c.set_rect_from_window(new_rect);
                 cwin::apply_rect(hwnd, new_rect);
             }
         }
+    }
+
+    /// Ask the icon worker for every icon this container displays.
+    fn request_icons(&mut self, id: ContainerId) {
+        let (Some(c), Some(hwnd)) = (self.manager.get(id), self.hwnd_of(id)) else {
+            return;
+        };
+        let m = cwin::metrics(hwnd);
+        let size =
+            crate::container::grid::scale(u32::from(c.grid.icon_size()), m.dpi).max(16) as u32;
+        // Fixed Size may shrink icons: also request the smaller sizes lazily
+        // through the render path (IconStore::get schedules missing ones).
+        for item in &c.items {
+            self.icons.request(item.effective_path(), size);
+        }
+    }
+
+    /// Persist now (Lot 6).
+    fn save_now(&mut self) -> String {
+        "persistence: lot 6".into()
     }
 
     fn handle_tray_command(&mut self, command: u32) {
@@ -427,14 +490,15 @@ impl App {
             }
             let _ = KillTimer(self.main, TIMER_RESTACK);
             let _ = KillTimer(self.main, TIMER_RESCUE);
-            for hwnd in self.windows.values() {
-                let _ = DestroyWindow(*hwnd);
+            for v in self.views.values() {
+                crate::shell::dragdrop::revoke(v.hwnd);
+                let _ = DestroyWindow(v.hwnd);
             }
-            for icon in self.icons {
+            for icon in self.app_icons {
                 let _ = DestroyIcon(icon);
             }
         }
-        self.windows.clear();
+        self.views.clear();
         tracing::info!("NEST stopped");
     }
 }
@@ -443,25 +507,76 @@ impl App {
 // Menus.
 // ---------------------------------------------------------------------------
 
+/// A menu entry: id (0 = separator), label, enabled, optional submenu.
+pub(crate) struct MenuEntry {
+    pub id: u32,
+    pub label: String,
+    pub enabled: bool,
+    pub submenu: Vec<MenuEntry>,
+}
+
+impl MenuEntry {
+    pub fn item(id: u32, label: impl Into<String>) -> Self {
+        Self {
+            id,
+            label: label.into(),
+            enabled: true,
+            submenu: Vec::new(),
+        }
+    }
+
+    pub fn disabled(id: u32, label: impl Into<String>) -> Self {
+        Self {
+            enabled: false,
+            ..Self::item(id, label)
+        }
+    }
+
+    pub fn separator() -> Self {
+        Self::item(0, "")
+    }
+
+    pub fn submenu(label: impl Into<String>, entries: Vec<MenuEntry>) -> Self {
+        Self {
+            enabled: !entries.is_empty(),
+            submenu: entries,
+            ..Self::item(0, label)
+        }
+    }
+}
+
+unsafe fn build_menu(entries: &[MenuEntry]) -> Option<HMENU> {
+    let menu = CreatePopupMenu().ok()?;
+    for e in entries {
+        let wide: Vec<u16> = e.label.encode_utf16().chain(Some(0)).collect();
+        let grayed = if e.enabled {
+            MF_STRING
+        } else {
+            MF_STRING | MF_GRAYED
+        };
+        if !e.submenu.is_empty() || (e.id == 0 && !e.label.is_empty()) {
+            let sub = build_menu(&e.submenu)?;
+            let _ = AppendMenuW(
+                menu,
+                grayed | MF_POPUP,
+                sub.0 as usize,
+                PCWSTR(wide.as_ptr()),
+            );
+        } else if e.id == 0 {
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+        } else {
+            let _ = AppendMenuW(menu, grayed, e.id as usize, PCWSTR(wide.as_ptr()));
+        }
+    }
+    Some(menu)
+}
+
 /// Show a popup menu at the cursor; returns the chosen command. Must be called
 /// without the app state borrowed (modal loop).
-fn track_menu(items: &[(u32, &str, bool)]) -> Option<u32> {
+pub(crate) fn track_menu(entries: &[MenuEntry]) -> Option<u32> {
     let main = main_hwnd();
     unsafe {
-        let menu = CreatePopupMenu().ok()?;
-        for &(id, label, enabled) in items {
-            if id == 0 {
-                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-            } else {
-                let wide: Vec<u16> = label.encode_utf16().chain(Some(0)).collect();
-                let flags = if enabled {
-                    MF_STRING
-                } else {
-                    MF_STRING | MF_GRAYED
-                };
-                let _ = AppendMenuW(menu, flags, id as usize, PCWSTR(wide.as_ptr()));
-            }
-        }
+        let menu = build_menu(entries)?;
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
         // Required so the menu closes when clicking elsewhere (documented
@@ -484,50 +599,154 @@ fn track_menu(items: &[(u32, &str, bool)]) -> Option<u32> {
     }
 }
 
-fn show_tray_menu() {
-    let items: [(u32, &str, bool); 14] = [
-        (cmd::NEW, "Créer un container", true),
-        (0, "", true),
-        (cmd::SHOW_ALL, "Afficher tous les containers", true),
-        (cmd::HIDE_ALL, "Masquer tous les containers", true),
-        (cmd::EXPAND_ALL, "Déployer tous les containers", true),
-        (cmd::MINIMIZE_ALL, "Minimiser tous les containers", true),
-        (cmd::LOCK_ALL, "Verrouiller tous les containers", true),
-        (cmd::UNLOCK_ALL, "Déverrouiller tous les containers", true),
-        (0, "", true),
-        (cmd::SETTINGS, "Paramètres généraux (V0.2)", false),
-        (0, "", true),
-        (cmd::ABOUT, "À propos de NEST", true),
-        (0, "", true),
-        (cmd::QUIT, "Quitter NEST", true),
+fn message_box(
+    text: &str,
+    title: &str,
+    style: windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_STYLE,
+) -> windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_RESULT {
+    let t: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+    let c: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
+    unsafe { MessageBoxW(main_hwnd(), PCWSTR(t.as_ptr()), PCWSTR(c.as_ptr()), style) }
+}
+
+pub(crate) fn confirm(text: &str) -> bool {
+    message_box(text, "NEST", MB_YESNO | MB_ICONWARNING) == IDYES
+}
+
+pub(crate) fn inform(text: &str) {
+    message_box(text, "NEST", MB_OK | MB_ICONINFORMATION);
+}
+
+fn show_container_menu(id: ContainerId, slot: Option<usize>) {
+    let Some(c) = container(id) else { return };
+    let entries = vec![
+        MenuEntry::item(cmd::SETTINGS, "Paramètres…"),
+        MenuEntry::item(cmd::GRID, format!("Grille ({})…", c.grid.size())),
+        MenuEntry::separator(),
+        MenuEntry::item(
+            crate::shell::dialogs::CMD_ADD_FILES,
+            "Ajouter des fichiers ou applications…",
+        ),
+        MenuEntry::item(crate::shell::dialogs::CMD_ADD_FOLDER, "Ajouter un dossier…"),
+        MenuEntry::separator(),
+        MenuEntry::item(
+            cmd::TOGGLE_MIN,
+            if c.minimized {
+                "Déployer"
+            } else {
+                "Minimiser"
+            },
+        ),
+        MenuEntry::item(
+            cmd::TOGGLE_LOCK,
+            if c.locked {
+                "Déverrouiller"
+            } else {
+                "Verrouiller"
+            },
+        ),
+        MenuEntry::separator(),
+        MenuEntry::item(cmd::FRONT, "Premier plan (entre containers)"),
+        MenuEntry::item(cmd::BACK, "Arrière-plan (entre containers)"),
+        MenuEntry::separator(),
+        MenuEntry::item(cmd::DUPLICATE, "Dupliquer"),
+        MenuEntry::item(cmd::DELETE, "Supprimer le container…"),
     ];
-    let Some(choice) = track_menu(&items) else {
+    let Some(choice) = track_menu(&entries) else {
         return;
     };
     match choice {
-        cmd::ABOUT => {
-            let main = with_app(|app| app.main).unwrap_or_default();
-            let text = format!(
-                "NEST {}\nNative Desktop Container Manager\n\nYour desktop. Your territory.\n\n100 % Rust · local · sans télémétrie",
-                env!("CARGO_PKG_VERSION")
-            );
-            let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
-            unsafe {
-                MessageBoxW(
-                    main,
-                    PCWSTR(wide.as_ptr()),
-                    w!("À propos de NEST"),
-                    MB_OK | MB_ICONINFORMATION,
+        cmd::SETTINGS => perform(Action::OpenSettings(id)),
+        cmd::GRID => perform(Action::OpenGridPicker(id)),
+        crate::shell::dialogs::CMD_ADD_FILES | crate::shell::dialogs::CMD_ADD_FOLDER => {
+            let folders = choice == crate::shell::dialogs::CMD_ADD_FOLDER;
+            let paths = crate::shell::dialogs::pick(folders);
+            if !paths.is_empty() {
+                add_paths(id, slot, paths);
+            }
+        }
+        cmd::TOGGLE_MIN => toggle_minimized(id),
+        cmd::TOGGLE_LOCK => update_container(id, |c| c.locked = !c.locked),
+        cmd::FRONT => focus_container(id),
+        cmd::BACK => {
+            with_app(|app| {
+                if app.manager.send_to_back(id) {
+                    app.restack();
+                }
+            });
+        }
+        cmd::DUPLICATE => {
+            with_app(|app| app.duplicate(id));
+        }
+        cmd::DELETE
+            if confirm("Supprimer ce container ?\n\nSeul le container est supprimé : aucun fichier, raccourci ou application n'est touché. Les raccourcis rangés par NEST retournent sur le bureau.") => {
+                with_app(|app| app.delete(id));
+            }
+        _ => {}
+    }
+}
+
+fn show_item_menu(id: ContainerId, item: ItemId) {
+    crate::shell::item_menu::show(id, item);
+}
+
+/// Add file-system paths or shell parsing names to a container at a slot.
+pub fn add_paths(
+    id: ContainerId,
+    slot: Option<usize>,
+    targets: Vec<crate::shell::dragdrop::DroppedItem>,
+) -> usize {
+    with_app(|app| {
+        let items: Vec<_> = targets
+            .into_iter()
+            .map(|t| {
+                let item_id = app.manager.alloc_item_id();
+                crate::container::item::Item::new(item_id, t.target, t.is_dir, t.name)
+            })
+            .collect();
+        let n = items.len();
+        if let Some(c) = app.manager.get_mut(id) {
+            for i in &items {
+                tracing::info!(
+                    "item added to container {id}: {:?} ({:?})",
+                    i.target,
+                    i.kind
                 );
             }
+            c.add_items(items, slot);
         }
-        cmd::QUIT => {
-            if let Some(main) = with_app(|app| app.main) {
-                unsafe {
-                    let _ = DestroyWindow(main);
-                }
-            }
-        }
+        app.update(id, |_| {});
+        n
+    })
+    .unwrap_or(0)
+}
+
+fn show_tray_menu() {
+    let entries = vec![
+        MenuEntry::item(cmd::NEW, "Créer un container"),
+        MenuEntry::separator(),
+        MenuEntry::item(cmd::SHOW_ALL, "Afficher tous les containers"),
+        MenuEntry::item(cmd::HIDE_ALL, "Masquer tous les containers"),
+        MenuEntry::item(cmd::EXPAND_ALL, "Déployer tous les containers"),
+        MenuEntry::item(cmd::MINIMIZE_ALL, "Minimiser tous les containers"),
+        MenuEntry::item(cmd::LOCK_ALL, "Verrouiller tous les containers"),
+        MenuEntry::item(cmd::UNLOCK_ALL, "Déverrouiller tous les containers"),
+        MenuEntry::separator(),
+        MenuEntry::item(cmd::ABOUT, "À propos de NEST"),
+        MenuEntry::separator(),
+        MenuEntry::item(cmd::QUIT, "Quitter NEST"),
+    ];
+    let Some(choice) = track_menu(&entries) else {
+        return;
+    };
+    match choice {
+        cmd::ABOUT => inform(&format!(
+            "NEST {}\nNative Desktop Container Manager\n\nYour desktop. Your territory.\n\n100 % Rust · local · sans télémétrie",
+            env!("CARGO_PKG_VERSION")
+        )),
+        cmd::QUIT => unsafe {
+            let _ = DestroyWindow(main_hwnd());
+        },
         other => {
             with_app(|app| app.handle_tray_command(other));
         }
@@ -582,6 +801,16 @@ unsafe extern "system" fn main_wndproc(
             let _ = SetTimer(hwnd, TIMER_RESTACK, 250, None);
             LRESULT(0)
         }
+        WM_APP_ICONS_READY => {
+            with_app(|app| {
+                app.icons.collect();
+                for v in app.views.values_mut() {
+                    v.surface.clear_bitmaps();
+                    cwin::request_render(v.hwnd);
+                }
+            });
+            LRESULT(0)
+        }
         WM_TIMER => {
             let _ = KillTimer(hwnd, wparam.0);
             with_app(|app| {
@@ -607,7 +836,20 @@ unsafe extern "system" fn main_wndproc(
             }
             LRESULT(1)
         }
+        WM_COPYDATA if automation::enabled() => {
+            let cds = &*(lparam.0 as *const windows::Win32::System::DataExchange::COPYDATASTRUCT);
+            if cds.dwData != automation::NEST_COPYDATA_TAG || cds.lpData.is_null() {
+                return LRESULT(0);
+            }
+            let bytes = std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize);
+            let line = String::from_utf8_lossy(bytes).to_string();
+            let reply = automation::execute(line.trim());
+            tracing::info!("automation: {line:?} -> {} bytes", reply.len());
+            let _ = std::fs::write(automation::reply_path(), reply);
+            LRESULT(1)
+        }
         WM_DESTROY => {
+            crate::ui::settings::close_all();
             with_app(App::shutdown);
             PostQuitMessage(0);
             LRESULT(0)
@@ -646,6 +888,7 @@ pub fn run() -> Result<()> {
             return Err(windows::core::Error::from_win32());
         }
         cwin::register_class(instance, small)?;
+        crate::ui::register_classes(instance, big, small)?;
 
         // Hidden top-level window (not message-only: it must receive
         // broadcasts such as WM_DISPLAYCHANGE and TaskbarCreated).
@@ -687,19 +930,20 @@ pub fn run() -> Result<()> {
             instance,
             main,
             manager: ContainerManager::new(),
-            windows: HashMap::new(),
+            views: HashMap::new(),
             mode,
             visible: true,
             tray,
-            icons: [big, small],
+            app_icons: [big, small],
             hook,
             created_count: 0,
+            icons: IconStore::start(main),
+            drag: None,
         };
         MAIN_HWND.with(|c| c.set(main.0 as isize));
         TASKBAR_CREATED.with(|c| c.set(RegisterWindowMessageW(w!("TaskbarCreated"))));
         APP.with(|cell| *cell.borrow_mut() = Some(app));
 
-        // V0.1 prototype: two overlapping demo containers (persistence: V0.4).
         with_app(|app| {
             let scale = |v: i32| v * GetDpiForSystem() as i32 / 96;
             let work = monitors::work_areas()
@@ -712,8 +956,8 @@ pub fn run() -> Result<()> {
             app.create_container(
                 "💻 Développement",
                 Some(Rect::new(
-                    x + scale(200),
-                    y + scale(140),
+                    x + scale(220),
+                    y + scale(160),
                     scale(340),
                     scale(240),
                 )),
@@ -724,6 +968,9 @@ pub fn run() -> Result<()> {
         tracing::info!("NEST ready");
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+            if crate::ui::translate_dialog_message(&msg) {
+                continue;
+            }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

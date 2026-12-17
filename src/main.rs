@@ -7,7 +7,10 @@
 mod app;
 mod container;
 mod desktop;
+mod render;
+mod shell;
 mod system;
+mod ui;
 
 use std::fs::{self, OpenOptions};
 use std::path::PathBuf;
@@ -20,8 +23,11 @@ use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 
-/// `%LOCALAPPDATA%\NEST`
+/// `%LOCALAPPDATA%\NEST`, or `NEST_DATA_DIR` when set (isolated test runs).
 fn data_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("NEST_DATA_DIR") {
+        return PathBuf::from(dir);
+    }
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
@@ -57,7 +63,14 @@ fn main() {
     tracing::info!("NEST {} starting", env!("CARGO_PKG_VERSION"));
 
     // One instance per session.
-    let mutex = unsafe { CreateMutexW(None, true, w!("Local\\NEST.SingleInstance")) };
+    // Automation (test) instances use their own mutex so they can run next
+    // to the user's instance without touching it.
+    let name = if std::env::var("NEST_AUTOMATION").as_deref() == Ok("1") {
+        w!("Local\\NEST.SingleInstance.Automation")
+    } else {
+        w!("Local\\NEST.SingleInstance")
+    };
+    let mutex = unsafe { CreateMutexW(None, true, name) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         tracing::info!("another instance is running, exiting");
         return;
@@ -66,7 +79,8 @@ fn main() {
     // Per-monitor v2: physical pixels everywhere, WM_DPICHANGED per window.
     unsafe {
         if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).is_err() {
-            tracing::warn!("per-monitor DPI awareness unavailable");
+            // Normal when the embedded manifest already set it.
+            tracing::info!("DPI awareness set by the manifest");
         }
     }
 
