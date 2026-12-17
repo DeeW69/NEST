@@ -218,6 +218,54 @@ pub fn execute(line: &str) -> String {
                 _ => Err("usage: drag <src> <slot> <dst> <slot|-> [select <slot>…]".into()),
             }
         }
+        "launch" => match args.first().and_then(|s| s.parse::<u64>().ok()) {
+            // launch <item>: same path as a double-click.
+            Some(item) => {
+                super::perform(super::Action::Launch(item));
+                Ok("ok".into())
+            }
+            None => Err("usage: launch <item>".into()),
+        },
+        "rename" => match args.first().and_then(|s| s.parse::<u64>().ok()) {
+            Some(item) => {
+                let name = rest.split_once(' ').map(|x| x.1).unwrap_or_default();
+                super::rename_item(item, name);
+                Ok("ok".into())
+            }
+            None => Err("usage: rename <item> <name>".into()),
+        },
+        "remove" => match (id(0), args.get(1).and_then(|s| s.parse::<u64>().ok())) {
+            (Some(c), Some(item)) => {
+                super::remove_items(c, &[item]);
+                Ok("ok".into())
+            }
+            _ => Err("usage: remove <container> <item>".into()),
+        },
+        "move-to" => match (args.first().and_then(|s| s.parse::<u64>().ok()), id(1)) {
+            (Some(item), Some(dst)) => {
+                super::move_items_to(&[item], dst);
+                Ok("ok".into())
+            }
+            _ => Err("usage: move-to <item> <container>".into()),
+        },
+        "icon" => {
+            // icon <size> <path>: extract on this thread, report size and alpha.
+            let size = args
+                .first()
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or(48);
+            let path = rest.split_once(' ').map(|x| x.1).unwrap_or_default();
+            match crate::shell::icons::extract(path, size) {
+                Some(img) => {
+                    let opaque = img.bgra.chunks_exact(4).filter(|p| p[3] > 0).count();
+                    Ok(format!(
+                        "{}x{} visible pixels={opaque}",
+                        img.width, img.height
+                    ))
+                }
+                None => Ok("none (fallback)".into()),
+            }
+        }
         "save" => Ok(with_app(|app| app.save_now()).map_or("busy".into(), |r| r)),
         c if c.starts_with("picker") => crate::ui::picker::automation(c, &args, rest),
         c if c.starts_with("panel") => crate::ui::settings::automation(c, &args, rest),

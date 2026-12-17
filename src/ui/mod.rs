@@ -4,6 +4,7 @@
 //! open (text input, Win + . emoji panel, shortcuts), then give it back.
 
 pub mod picker;
+pub mod prompt;
 pub mod settings;
 
 use windows::core::{Result, HSTRING, PCWSTR};
@@ -32,6 +33,7 @@ pub fn register_classes(instance: HINSTANCE, big: HICON, small: HICON) -> Result
     }
     settings::register_class(instance, big, small)?;
     picker::register_class(instance, small)?;
+    prompt::register_class(instance, small)?;
     Ok(())
 }
 

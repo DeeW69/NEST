@@ -36,6 +36,19 @@ versionnement [SemVer](https://semver.org/lang/fr/).
   (Ctrl+clic), transfert entre containers, cases vides conservées ; ajout manuel par
   `IFileOpenDialog` (fichiers/applications ou dossiers, multi-sélection, `.lnk` non
   résolus). Analyse statique de rs-desktop : glisser par `SHDoDragDrop` + PIDL.
+- **Lot 5 — Icônes et lancement** :
+  - icônes natives par `IShellItemImageFactory` (applications, icônes personnalisées
+    des `.lnk`, dossiers, types de fichiers, éléments virtuels comme « Ce PC ») ;
+  - thread de travail STA, cache par (chemin, taille), une notification par lot ;
+    icône dessinée de secours ; alpha normalisé (prémultiplié) ;
+  - double-clic : `ShellExecuteExW` (verbe par défaut ; un programme démarre dans son
+    dossier ; un `.lnk` garde ses arguments et son dossier ; PIDL pour les éléments
+    virtuels) ; une cible introuvable est signalée, jamais retirée automatiquement ;
+  - menu d'élément : Ouvrir (multi-sélection), Ouvrir l'emplacement
+    (`SHOpenFolderAndSelectItems`), Renommer dans NEST (fenêtre de saisie ; vide =
+    nom d'origine), Déplacer vers un autre container, Retirer du container (l'original
+    n'est jamais touché), Propriétés (feuille du Shell) ;
+  - libellés sur deux lignes.
 - Canal d'automatisation local (`NEST_AUTOMATION=1`, `NEST_DATA_DIR`) pour des tests
   sans simulation souris/clavier : instance isolée, captures du rendu et du panneau.
 - **GRID** — modèle de disposition interne par container (`docs/GRID.md`) :
@@ -65,8 +78,16 @@ versionnement [SemVer](https://semver.org/lang/fr/).
   doublon ignoré ; déplacement, échange, multi-sélection et transfert entre
   containers ; déploiement temporaire puis repli d'un container minimisé.
 
+- Icônes et lancement : icônes réelles de l'exe, du `.lnk` (icône personnalisée),
+  d'un dossier, du Bloc-notes et de « Ce PC » ; fichier introuvable : icône de
+  secours ; lancement d'un exe (dans son dossier) et d'un `.lnk` (arguments et dossier
+  respectés) vérifié par un exécutable témoin sans fenêtre ; renommer, retirer
+  (fichier source intact), déplacer vers un autre container.
+
 ### En attente de test manuel
 - Clic réel sur ⚙, sélecteur de couleur Windows, panneau d'emojis Win + ., Tab/Échap.
+- Double-clic réel, menu d'élément à la souris, fenêtre « Renommer », Propriétés,
+  Ouvrir l'emplacement.
 - Glisser réel à la souris depuis rs-desktop, l'Explorateur et entre containers ;
   boîte de dialogue d'ajout.
 

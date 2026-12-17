@@ -537,8 +537,9 @@ fn draw_body(p: &Painter, cache: &mut BitmapCache, scene: &Scene, geo: &Geometry
         let faded = scene.dragging.contains(&item.id);
         let icon_px = l.icon_px as f32;
         let ix = x + (l.cell_w as f32 - icon_px) / 2.0;
+        // Cell = 2 + icon + 2 + label (two lines), see GridConfig::cell_size.
         let iy = if c.grid.show_labels {
-            y + m.scale_f(3.0)
+            y + m.scale_f(2.0)
         } else {
             y + (l.cell_h as f32 - icon_px) / 2.0
         };
@@ -559,9 +560,9 @@ fn draw_body(p: &Painter, cache: &mut BitmapCache, scene: &Scene, geo: &Geometry
             if let Some(fmt) = &label_fmt {
                 let lb = D2D_RECT_F {
                     left: x + m.scale_f(2.0),
-                    top: icon_rect.bottom + m.scale_f(3.0),
+                    top: icon_rect.bottom + m.scale_f(2.0),
                     right: cell.right - m.scale_f(2.0),
-                    bottom: (icon_rect.bottom + m.scale_f(3.0) + label_h).min(cell.bottom),
+                    bottom: (icon_rect.bottom + m.scale_f(2.0) + label_h).min(cell.bottom + 1.0),
                 };
                 p.text(
                     item.display_name(),

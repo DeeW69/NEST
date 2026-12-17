@@ -226,6 +226,110 @@ pub fn container_hwnd(id: ContainerId) -> Option<HWND> {
     view_hwnd(id)
 }
 
+/// (id, title) of every container, front to back.
+pub fn containers() -> Vec<(ContainerId, String)> {
+    with_app(|app| {
+        app.manager
+            .in_z_order()
+            .iter()
+            .map(|c| (c.id, c.title.clone()))
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// Snapshot of an item, wherever it is.
+pub fn item(item: ItemId) -> Option<crate::container::item::Item> {
+    with_app(|app| {
+        let owner = app.manager.owner_of(item)?;
+        app.manager.get(owner)?.item(item).cloned()
+    })
+    .flatten()
+}
+
+/// Items an item action applies to: the selection when it contains `item`,
+/// otherwise `item` alone (slot order).
+pub fn selection_for(id: ContainerId, item: ItemId) -> Vec<ItemId> {
+    with_app(|app| {
+        let c = app.manager.get(id)?;
+        let v = app.views.get(&id)?;
+        if v.selection.len() > 1 && v.selection.contains(&item) {
+            Some(
+                c.slots
+                    .items()
+                    .filter(|i| v.selection.contains(i))
+                    .collect(),
+            )
+        } else {
+            None
+        }
+    })
+    .flatten()
+    .unwrap_or_else(|| vec![item])
+}
+
+/// Name shown in NEST only (empty = back to the original name).
+pub fn rename_item(item: ItemId, name: &str) {
+    with_app(|app| {
+        let Some(owner) = app.manager.owner_of(item) else {
+            return;
+        };
+        let name = name.trim().to_string();
+        app.update(owner, |c| {
+            if let Some(it) = c.item_mut(item) {
+                it.custom_name = (!name.is_empty() && name != it.name).then_some(name);
+                tracing::info!("item {item} renamed in NEST to {:?}", it.display_name());
+            }
+        });
+    });
+}
+
+/// Remove references from a container. The originals are never touched;
+/// an organised shortcut goes back to the desktop first.
+pub fn remove_items(id: ContainerId, items: &[ItemId]) {
+    with_app(|app| {
+        let mut removed = Vec::new();
+        if let Some(c) = app.manager.get_mut(id) {
+            for i in items {
+                if let Some(item) = c.take_item(*i) {
+                    removed.push(item);
+                }
+            }
+        }
+        for item in &removed {
+            crate::shell::organize::restore_quietly(item);
+            tracing::info!(
+                "item removed from container {id}: {:?} (original untouched)",
+                item.target
+            );
+        }
+        if let Some(v) = app.views.get_mut(&id) {
+            v.selection.clear();
+        }
+        app.update(id, |_| {});
+    });
+}
+
+/// Move items to the end of another container.
+pub fn move_items_to(items: &[ItemId], dst: ContainerId) {
+    with_app(|app| {
+        let sources: Vec<ContainerId> = items
+            .iter()
+            .filter_map(|i| app.manager.owner_of(*i))
+            .collect();
+        let at = app.manager.get(dst).map_or(0, |c| c.slots.used_len());
+        let n = app.manager.move_items(items, dst, at);
+        tracing::info!("{n} item(s) moved to container {dst}");
+        for s in sources {
+            if let Some(v) = app.views.get_mut(&s) {
+                v.selection.clear();
+            }
+            app.update(s, |_| {});
+        }
+        app.update(dst, |_| {});
+    });
+}
+
 // ---------------------------------------------------------------------------
 // App implementation.
 // ---------------------------------------------------------------------------
