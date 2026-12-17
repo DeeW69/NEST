@@ -3,6 +3,7 @@
 //! Unlike containers, these windows take the keyboard focus while they are
 //! open (text input, Win + . emoji panel, shortcuts), then give it back.
 
+pub mod dialog;
 pub mod picker;
 pub mod prompt;
 pub mod settings;
@@ -18,9 +19,8 @@ use windows::Win32::UI::Controls::{
     INITCOMMONCONTROLSEX,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, GetWindowTextLengthW, GetWindowTextW, IsDialogMessageW, SendMessageW,
-    SetWindowTextW, HICON, HMENU, MSG, WINDOW_EX_STYLE, WINDOW_STYLE, WM_SETFONT, WS_CHILD,
-    WS_TABSTOP, WS_VISIBLE,
+    CreateWindowExW, GetWindowTextLengthW, GetWindowTextW, SendMessageW, SetWindowTextW, HICON,
+    HMENU, MSG, WINDOW_EX_STYLE, WINDOW_STYLE, WM_SETFONT, WS_CHILD, WS_TABSTOP, WS_VISIBLE,
 };
 
 pub fn register_classes(instance: HINSTANCE, big: HICON, small: HICON) -> Result<()> {
@@ -41,7 +41,7 @@ pub fn register_classes(instance: HINSTANCE, big: HICON, small: HICON) -> Result
 /// redraw every open NEST window in place, without recreating it.
 pub fn on_theme_changed() {
     let theme = crate::render::theme::current();
-    let redrawn = picker::on_theme_changed();
+    let redrawn = picker::on_theme_changed() + settings::on_theme_changed();
     tracing::info!(
         "theme applied: {:?} ({redrawn} window(s) redrawn)",
         theme.kind
@@ -50,14 +50,17 @@ pub fn on_theme_changed() {
 
 /// Keyboard navigation (Tab, Enter, Esc) for the settings panels.
 pub fn translate_dialog_message(msg: &MSG) -> bool {
-    settings::open_windows()
-        .into_iter()
-        .any(|hwnd| unsafe { IsDialogMessageW(hwnd, msg).as_bool() })
+    settings::translate(msg)
 }
 
 /// "Segoe UI" 9 pt at the given DPI. Caller deletes it.
 pub fn ui_font(dpi: u32) -> HFONT {
-    let height = -((9 * dpi as i32 + 36) / 72);
+    ui_font_pt(dpi, 9)
+}
+
+/// "Segoe UI" at pt points for the given DPI. Caller deletes it.
+pub fn ui_font_pt(dpi: u32, pt: i32) -> HFONT {
+    let height = -((pt * dpi as i32 + 36) / 72);
     unsafe {
         CreateFontW(
             height,

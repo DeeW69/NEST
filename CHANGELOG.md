@@ -5,6 +5,27 @@ versionnement [SemVer](https://semver.org/lang/fr/).
 
 ## [Non publié]
 
+### Ajouté
+- **Design system** (`render/design/`) : tokens, palettes, typographie, échelle DPI,
+  `Painter` partagé et composants (bouton, interrupteur, curseur, champ, sélecteur de
+  couleur, navigation, segmenté, infobulle). Voir `docs/DESIGN_SYSTEM.md`.
+- **Adaptive Theme Engine** : modes Système (défaut, lecture seule de
+  `AppsUseLightTheme`), Clair, Sombre ; contraste élevé prioritaire ; détection par
+  `WM_SETTINGCHANGE` / `WM_SYSCOLORCHANGE` sans scrutation ; préférence enregistrée ;
+  choix dans la zone de notification.
+- **Nouvelle fenêtre de paramètres** : cadre personnalisé (coins arrondis, ombre
+  native, redimensionnable, DPI), navigation latérale Général / Apparence /
+  Disposition / Comportement, sélecteur de couleur HSV + palettes + HEX + RVB,
+  curseurs avec valeur affichée, interrupteurs, grille 8 × 8 intégrée, aperçu du
+  titre, thème clair et sombre, navigation clavier complète. Vérifiée par
+  automatisation sur instance isolée (sections, couleurs, curseurs, grille, clavier,
+  Annuler / Terminé / Réinitialiser, changement de thème simulé) ; usage réel à la
+  souris et au clavier, saisie Win + . et changement de DPI réel en attente de test
+  manuel.
+
+### Modifié
+- L'ancien panneau à contrôles natifs est remplacé par la nouvelle fenêtre.
+
 ### Corrigé
 - Boutons ⚙ et minimiser sans effet au clic réel : le hit-test des boutons relisait
   l'état de l'application alors qu'il était déjà emprunté et retombait sur « zone de

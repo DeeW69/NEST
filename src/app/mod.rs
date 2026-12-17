@@ -991,6 +991,11 @@ fn message_box(
     unsafe { MessageBoxW(main_hwnd(), PCWSTR(t.as_ptr()), PCWSTR(c.as_ptr()), style) }
 }
 
+/// Write the configuration now (settings panel "Terminé").
+pub fn save_now() {
+    let _ = with_app(|a| a.save_now());
+}
+
 pub(crate) fn confirm(text: &str) -> bool {
     message_box(text, "NEST", MB_YESNO | MB_ICONWARNING) == IDYES
 }

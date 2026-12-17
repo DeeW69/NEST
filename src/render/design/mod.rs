@@ -3,7 +3,8 @@
 //! drawn with Direct2D (containers, GRID picker, settings, dialogs) uses it,
 //! so sizes, colours and states are defined once.
 
-// TODO(lot 3): removed once the settings window uses every component.
+// Part of the API (tooltips, popup shadows, some RectF helpers) is consumed by
+// the GRID picker and dialogs of lots 5-6. TODO(lot 7): drop what stays unused.
 #![allow(dead_code)]
 
 pub mod components;

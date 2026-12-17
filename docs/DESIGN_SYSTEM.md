@@ -97,3 +97,35 @@ Tests : `resolve` (pur) couvre le suivi du système, le secours, les modes forc�
 contraste élevé. Sur instance isolée, `theme-simulate` remplace la *lecture* de
 `AppsUseLightTheme` et envoie le vrai `WM_SETTINGCHANGE` : le changement est appliqué
 sans redémarrage. Un vrai changement du thème Windows reste un test manuel.
+
+## Fenêtre de paramètres (`ui/settings/`)
+
+| Fichier | Rôle |
+|---|---|
+| `model.rs` | copie éditable du container (titre, style, grille, verrou, réduction), curseurs et interrupteurs décrits par des tables |
+| `layout.rs` | géométrie pure : sections, cartes, widgets, ordre de tabulation, hit-test ; testée à 96/120/144/192 DPI (tout tient, aucun chevauchement) |
+| `render.rs` | dessin Direct2D à partir du layout, du modèle et des états |
+| `mod.rs` | fenêtre Win32, entrées souris/clavier, champs EDIT natifs, automatisation |
+
+- **Cadre** : `WS_POPUP | WS_THICKFRAME`, toute la fenêtre est zone cliente
+  (`WM_NCCALCSIZE`) ; barre de titre dessinée (déplacement via `HTCAPTION`), bordures
+  de redimensionnement (`WM_NCHITTEST`), coins arrondis, bordure et ombre DWM
+  (`DwmExtendFrameIntoClientArea`). Taille minimale 760 × 640 (en pixels logiques).
+- **Rendu** : la surface D2D logicielle existante est recopiée par `BitBlt` dans
+  `WM_PAINT` (fenêtre opaque, non *layered*). Aucun rendu au repos.
+- **Saisie** : titre, HEX et R/V/B sont de vrais contrôles EDIT (IME, Win + .,
+  presse-papiers, lecteurs d'écran), colorés via `WM_CTLCOLOREDIT`.
+- **Clavier** : Tab / Maj+Tab, Ctrl+Tab entre sections, Espace/Entrée, flèches,
+  Pg↑/Pg↓, Début/Fin, Échap = Annuler (ou annule la prévisualisation de grille),
+  Entrée dans un champ = Terminé.
+- **Boutons** : Terminé (applique et enregistre), Annuler (restaure l'état
+  d'ouverture), Réinitialiser (apparence et disposition par défaut après
+  confirmation ; titre, grille et comportement conservés), Fermer (= Terminé).
+- **Thème** : le sélecteur Système / Clair / Sombre de la barre latérale ; un
+  changement de thème redessine la fenêtre ouverte sans perdre les modifications en
+  cours. L'aperçu du titre garde les couleurs du container.
+
+Limites connues (lot 3) : la boîte de confirmation est encore la boîte native
+(thémée au lot 6) ; pas encore de fournisseur UI Automation pour les contrôles
+dessinés (lot 4) ; le survol de la grille ne se teste en automatisation qu'au moment
+du survol (le vrai curseur étant ailleurs, Windows envoie aussitôt `WM_MOUSELEAVE`).

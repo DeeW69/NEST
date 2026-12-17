@@ -76,7 +76,6 @@ impl Theme {
     }
 
     /// Dark background (for DWM dark-mode window attributes).
-    #[allow(dead_code)] // TODO(lot 3): used by the settings window.
     pub fn is_dark(&self) -> bool {
         self.palette.background.luminance() < 0.5
     }

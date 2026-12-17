@@ -15,9 +15,9 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, AC_SRC_ALPHA,
-    AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, HBITMAP, HDC,
-    HGDIOBJ,
+    BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject,
+    AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS,
+    HBITMAP, HDC, HGDIOBJ, SRCCOPY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindow, ULW_ALPHA};
 
@@ -185,6 +185,24 @@ impl Surface {
                 Some(&blend),
                 ULW_ALPHA,
             )
+        }
+    }
+
+    /// Copy the last frame onto an ordinary (non-layered) window DC.
+    /// The frame must be fully opaque: BitBlt ignores alpha.
+    pub fn blit(&self, hdc: HDC, w: i32, h: i32) {
+        unsafe {
+            let _ = BitBlt(
+                hdc,
+                0,
+                0,
+                w.min(self.size.0),
+                h.min(self.size.1),
+                self.dc,
+                0,
+                0,
+                SRCCOPY,
+            );
         }
     }
 
