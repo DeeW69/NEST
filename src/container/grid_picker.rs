@@ -22,16 +22,18 @@ pub struct PickerGeometry {
 }
 
 impl PickerGeometry {
+    /// Sizes from the design tokens, scaled to dpi.
     pub fn for_dpi(dpi: u32) -> Self {
-        let s = |v: i32| (v * dpi as i32 + 48) / 96;
+        use crate::render::design::tokens as tk;
+        let s = |v: f32| (v as i32 * dpi as i32 + 48) / 96;
         Self {
-            inset: s(10),
-            padding: s(12),
-            header: s(28),
-            cell: s(22),
-            gap: s(4),
-            footer: s(30),
-            radius: s(8),
+            inset: s(tk::SHADOW_MARGIN),
+            padding: s(tk::SPACE_M),
+            header: s(tk::PICKER_HEADER),
+            cell: s(tk::PICKER_CELL),
+            gap: s(tk::SPACE_XS),
+            footer: s(tk::PICKER_FOOTER),
+            radius: s(tk::RADIUS_POPUP),
         }
     }
 

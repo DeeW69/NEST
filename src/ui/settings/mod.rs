@@ -15,6 +15,7 @@
 
 mod access;
 pub mod layout;
+pub(crate) use access::parse_grid;
 pub mod model;
 mod render;
 

@@ -135,6 +135,25 @@ sans redémarrage. Un vrai changement du thème Windows reste un test manuel.
 Limite connue : le survol de la grille ne se teste en automatisation qu'au moment
 du survol (le vrai curseur étant ailleurs, Windows envoie aussitôt `WM_MOUSELEAVE`).
 
+## Sélecteur GRID (`ui/picker.rs`, `render/draw.rs`)
+
+- Même matrice 8 × 8, mêmes interactions (survol = prévisualisation, clic ou
+  Entrée = valider, Échap / clic extérieur = annuler, flèches).
+- Couleurs du thème : surface, bordure, cases `interactive`, sélection `accent`
+  à 90 %, taille actuelle cerclée d'accent ; texte principal et secondaire. Le
+  sombre reprend l'aspect historique, le clair en est l'équivalent.
+- Tailles : tokens `PICKER_CELL` (22), `PICKER_HEADER`, `PICKER_FOOTER`,
+  `SPACE_M`, `SPACE_XS`, `RADIUS_POPUP`, `RADIUS_SMALL`, ombre `SHADOW_MARGIN` /
+  `SHADOW_ALPHA` (composant `shadow`), typographie `BODY_STRONG` et `CAPTION`.
+- Placement (fonction pure `place`, testée) : sous le bouton ou au curseur, dans
+  la zone de travail du moniteur qui contient ce point (ou le plus proche) ;
+  retournement au-dessus / à gauche quand la place manque ; le panneau ne sort
+  jamais de la zone de travail, seule l'ombre transparente peut déborder.
+- La fenêtre est créée directement sur le moniteur visé avec son DPI
+  (`GetDpiForMonitor`), puis suit `WM_DPICHANGED`.
+- UI Automation : la matrice est un élément « Taille de la grille » de valeur
+  « 5 × 4 », modifiable.
+
 ## Accessibilité (`ui/uia.rs`)
 
 Les contrôles dessinés sont exposés à UI Automation (Narrateur, NVDA, Accès vocal,

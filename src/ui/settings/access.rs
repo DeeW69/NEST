@@ -324,7 +324,7 @@ fn nodes(hwnd: HWND) -> Vec<Node> {
 }
 
 /// "5 × 4", "5x4", "5 4" → grid size.
-pub(super) fn parse_grid(text: &str) -> Option<GridSize> {
+pub(crate) fn parse_grid(text: &str) -> Option<GridSize> {
     let mut it = text
         .split(|c: char| c == 'x' || c == 'X' || c == '×' || c == '*' || c.is_whitespace())
         .filter(|s| !s.is_empty())

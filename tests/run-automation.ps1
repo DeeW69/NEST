@@ -23,7 +23,7 @@ foreach ($c in $Commands) {
     Write-Output "> $c"
     if ($c -like 'wait *') { Start-Sleep -Milliseconds ([int]$c.Split(' ')[1]); continue }
     & $Ctl $c.Split(' ')
-    if ($c -like 'snapshot *' -or $c -like 'panel-shot *' -or $c -like 'picker-shot *') {
+    if ($c -like 'snapshot *' -or $c -like 'panel-shot *' -or $c -like 'picker-shot *' -or $c -like '*-shot-dpi *') {
         $bmp = $c.Split(' ')[-1]
         Start-Sleep -Milliseconds 100
         if (Test-Path $bmp) {

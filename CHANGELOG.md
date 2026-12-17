@@ -29,6 +29,12 @@ versionnement [SemVer](https://semver.org/lang/fr/).
   par un client UIA dans un autre processus ; essai avec le Narrateur en attente
   de test manuel.
 - État Disabled : « Réinitialiser » grisé quand il n'y a rien à rétablir.
+- **Sélecteur GRID clair et sombre** : couleurs du thème, tailles et ombre issues
+  des tokens, accessibilité UIA (valeur « 5 × 4 » modifiable). Placement au bord
+  de l'écran revu : retournement au-dessus / à gauche, moniteur du point
+  d'ancrage, création directe au DPI de ce moniteur. Vérifié aux quatre coins de
+  l'écran et en rendu hors écran à 96, 120, 144 et 192 DPI ; configuration
+  multi-écrans à DPI mixtes en attente de test manuel.
 
 ### Modifié
 - L'ancien panneau à contrôles natifs est remplacé par la nouvelle fenêtre.

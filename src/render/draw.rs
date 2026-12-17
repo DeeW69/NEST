@@ -8,8 +8,12 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
 };
 
-use super::design::painter::Painter;
+use super::design::components;
+use super::design::metrics::RectF;
+use super::design::painter::{Align, Painter};
+use super::design::{tokens, typography};
 use super::surface::{BitmapCache, IconImage};
+use super::theme::Theme;
 use super::{color, Graphics};
 use crate::container::geometry::{geometry, Bounds, Geometry, Metrics};
 use crate::container::grid::GridLayout;
@@ -470,10 +474,13 @@ fn draw_fallback_icon(p: &Painter, r: D2D_RECT_F, kind: ItemKind, fg: Rgb, opaci
     );
 }
 
-/// Draw the GRID picker popup: status line, 8 × 8 matrix, hint.
+/// Draw the GRID picker popup: status line, 8 × 8 matrix, hint. Colours
+/// come from the interface theme (dark: the historical NEST look; light:
+/// its counterpart), sizes from the design tokens.
 pub fn draw_picker(
     rt: &ID2D1RenderTarget,
     g: &Graphics,
+    t: &Theme,
     picker: &GridPicker,
     geo: &PickerGeometry,
     dpi: u32,
@@ -483,67 +490,67 @@ pub fn draw_picker(
         g,
         scale: dpi as f32 / 96.0,
     };
-    let sf = |v: f32| v * dpi as f32 / 96.0;
-    let panel = rf(geo.panel());
+    let pal = &t.palette;
+    let panel = geo.panel();
+    let panel_f = RectF::new(
+        panel.left as f32,
+        panel.top as f32,
+        panel.right as f32,
+        panel.bottom as f32,
+    );
     let radius = geo.radius as f32;
-    let inset = geo.inset as f32;
-    for i in 1..=geo.inset {
-        let t = i as f32 / inset;
-        let a = 0.16 * (1.0 - t) * (1.0 - t);
-        let r = inflate(panel, i as f32 - 0.5);
-        let r = D2D_RECT_F {
-            top: r.top + sf(2.0),
-            bottom: r.bottom + sf(2.0),
-            ..r
-        };
-        p.stroke_rounded(r, radius + i as f32, 1.0, color(Rgb(0, 0, 0), a));
-    }
-    p.fill_rounded(panel, radius, color(Rgb(0x2B, 0x2D, 0x31), 0.98));
+    components::shadow(&p, panel_f, radius, geo.inset as f32);
+    p.fill_rounded(rf(panel), radius, color(pal.surface, 1.0));
     p.stroke_rounded(
-        inflate(panel, -0.5),
+        inflate(rf(panel), -0.5),
         radius,
-        1.0,
-        color(Rgb(0x45, 0x48, 0x50), 1.0),
+        tokens::BORDER,
+        color(pal.border, 1.0),
     );
 
-    if let Ok(fmt) = g.text_format("Segoe UI", sf(13.0), DWRITE_FONT_WEIGHT_SEMI_BOLD) {
+    if let Some(fmt) = p.format(typography::BODY_STRONG) {
         let mut b = rf(geo.header_rect());
-        b.bottom -= sf(6.0);
-        p.text(
+        b.bottom -= tokens::SPACE_XS * p.scale;
+        p.text_aligned(
             &picker.label(),
             &fmt,
             b,
-            color(Rgb(0xF2, 0xF2, 0xF2), 1.0),
-            false,
+            color(pal.text, 1.0),
+            Align::Leading,
             false,
         );
     }
 
     let original = picker.original();
-    let cell_radius = sf(3.0);
+    let cell_radius = tokens::RADIUS_SMALL * p.scale;
     for r in 1..=8u8 {
         for c in 1..=8u8 {
             let b = rf(geo.cell_rect(c, r));
             if picker.is_highlighted(c, r) {
-                p.fill_rounded(b, cell_radius, color(ACCENT, 0.90));
+                p.fill_rounded(b, cell_radius, color(pal.accent, 0.90));
             } else {
-                p.fill_rounded(b, cell_radius, color(Rgb(0x3A, 0x3D, 0x44), 1.0));
+                p.fill_rounded(b, cell_radius, color(pal.interactive, 1.0));
                 if c <= original.columns() && r <= original.rows() {
                     // Current size, shown when not covered by the selection.
-                    p.stroke_rounded(inflate(b, -0.5), cell_radius, 1.0, color(ACCENT, 0.75));
+                    p.stroke_rounded(
+                        inflate(b, -0.5),
+                        cell_radius,
+                        tokens::BORDER,
+                        color(pal.accent, 0.75),
+                    );
                 }
             }
         }
     }
 
-    if let Ok(fmt) = g.text_format("Segoe UI", sf(11.0), DWRITE_FONT_WEIGHT_NORMAL) {
-        p.text(
+    if let Some(fmt) = p.format(typography::CAPTION) {
+        p.text_aligned(
             "Entrée : valider · Échap : annuler",
             &fmt,
             rf(geo.footer_rect()),
-            color(Rgb(0xB8, 0xBB, 0xC2), 1.0),
+            color(pal.text_secondary, 1.0),
+            Align::Center,
             true,
-            false,
         );
     }
 }

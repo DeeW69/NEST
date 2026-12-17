@@ -58,6 +58,11 @@ pub const SIDEBAR_W: f32 = 200.0;
 pub const FOOTER_H: f32 = 64.0;
 pub const RESIZE_BORDER: i32 = 6;
 
+/// GRID picker popup: cell side, status line and hint heights.
+pub const PICKER_CELL: f32 = 22.0;
+pub const PICKER_HEADER: f32 = 28.0;
+pub const PICKER_FOOTER: f32 = 30.0;
+
 /// Popup shadow margin and strength.
 pub const SHADOW_MARGIN: f32 = 10.0;
 pub const SHADOW_ALPHA: f32 = 0.16;
