@@ -90,6 +90,36 @@ impl App {
         layout.slot_at(x - geo.viewport.left, y - geo.viewport.top + v.scroll_y)
     }
 
+    /// Window point at the centre of a slot (or of the body / title when
+    /// `slot` is `None` or the container is minimized). For tests.
+    pub(super) fn slot_center(&self, id: ContainerId, slot: Option<usize>) -> Option<(i32, i32)> {
+        let c = self.manager.get(id)?;
+        let v = self.views.get(&id)?;
+        let m = cwin::metrics(v.hwnd);
+        let (w, h) = cwin::window_size(v.hwnd);
+        let geo = geometry(w, h, &m, &c.style);
+        let center = |b: crate::container::geometry::Bounds| {
+            ((b.left + b.right) / 2, (b.top + b.bottom) / 2)
+        };
+        if c.minimized {
+            return Some(center(geo.title));
+        }
+        let Some(slot) = slot else {
+            return Some(center(geo.viewport));
+        };
+        let layout = c.grid.layout(
+            (geo.viewport.width(), geo.viewport.height()),
+            m.dpi,
+            c.slots.used_len(),
+        );
+        let (x, y) = layout.cell_origin(slot);
+        let half = (layout.cell_w / 2, layout.cell_h / 2);
+        Some((
+            geo.viewport.left + x + half.0,
+            geo.viewport.top + y - v.scroll_y + half.1,
+        ))
+    }
+
     fn part_at(&self, id: ContainerId, x: i32, y: i32) -> (Hit, Option<Part>) {
         let Some(v) = self.views.get(&id) else {
             return (Hit::Nowhere, None);

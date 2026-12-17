@@ -8,7 +8,7 @@
 //! return an [`Action`] that is performed afterwards.
 
 pub(crate) mod automation;
-mod drag;
+pub(crate) mod drag;
 mod view;
 
 use std::cell::{Cell, RefCell};
@@ -698,8 +698,24 @@ pub fn add_paths(
     targets: Vec<crate::shell::dragdrop::DroppedItem>,
 ) -> usize {
     with_app(|app| {
+        let existing: Vec<String> = app
+            .manager
+            .get(id)
+            .map(|c| c.items.iter().map(|i| i.target.to_lowercase()).collect())
+            .unwrap_or_default();
+        let mut seen = existing;
         let items: Vec<_> = targets
             .into_iter()
+            .filter(|t| {
+                let key = t.target.to_lowercase();
+                if seen.contains(&key) {
+                    tracing::info!("already in container {id}, not added twice: {:?}", t.target);
+                    false
+                } else {
+                    seen.push(key);
+                    true
+                }
+            })
             .map(|t| {
                 let item_id = app.manager.alloc_item_id();
                 crate::container::item::Item::new(item_id, t.target, t.is_dir, t.name)
@@ -873,6 +889,7 @@ unsafe extern "system" fn main_wndproc(
 pub fn run() -> Result<()> {
     unsafe {
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
+        crate::shell::dragdrop::init();
         let big = icon::create_icon(GetSystemMetrics(SM_CXICON))?;
         let small = icon::create_icon(GetSystemMetrics(SM_CXSMICON))?;
 

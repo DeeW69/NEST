@@ -27,6 +27,15 @@ versionnement [SemVer](https://semver.org/lang/fr/).
   réel ; clic ou Entrée valide ; Échap, clic à l'extérieur ou fermeture annulent et
   restaurent grille et taille d'origine ; flèches au clavier ; taille actuelle
   indiquée ; adapté au DPI. Les exceptions `dead_code` « TODO(V0.2 UI) » sont retirées.
+- **Lot 4 — Glisser-déposer** (`docs/DRAGDROP.md`) : cible OLE native par container
+  (Shell IDList Array via `SHCreateShellItemArrayFromDataObject`, CF_HDROP en secours,
+  journal des formats offerts) ; effet LINK/COPY, jamais MOVE (la source ne déplace
+  ni ne supprime rien) ; doublons ignorés ; retour visuel (container, cellule,
+  autorisé/refusé) ; déploiement temporaire d'un container minimisé après 700 ms de
+  survol ; glisser interne avec capture : déplacer, échanger, multi-sélection
+  (Ctrl+clic), transfert entre containers, cases vides conservées ; ajout manuel par
+  `IFileOpenDialog` (fichiers/applications ou dossiers, multi-sélection, `.lnk` non
+  résolus). Analyse statique de rs-desktop : glisser par `SHDoDragDrop` + PIDL.
 - Canal d'automatisation local (`NEST_AUTOMATION=1`, `NEST_DATA_DIR`) pour des tests
   sans simulation souris/clavier : instance isolée, captures du rendu et du panneau.
 - **GRID** — modèle de disposition interne par container (`docs/GRID.md`) :
@@ -51,8 +60,15 @@ versionnement [SemVer](https://semver.org/lang/fr/).
   matrice ; Échap et perte de focus restaurent 4 × 3 et 448 × 432 ; Entrée valide 5 × 5
   au clavier ; clic valide 2 × 5 ; grille 3 × 4 affichée correctement.
 
+- Glisser-déposer : dépôt OLE réel (objets de données du Shell) d'une application,
+  d'un dossier, d'un `.lnk` et de « Ce PC » (IDList seul) ; effet 0x4 (LINK) ;
+  doublon ignoré ; déplacement, échange, multi-sélection et transfert entre
+  containers ; déploiement temporaire puis repli d'un container minimisé.
+
 ### En attente de test manuel
 - Clic réel sur ⚙, sélecteur de couleur Windows, panneau d'emojis Win + ., Tab/Échap.
+- Glisser réel à la souris depuis rs-desktop, l'Explorateur et entre containers ;
+  boîte de dialogue d'ajout.
 
 ### Non encore fait
 - Popup du sélecteur GRID (lot 3), glisser-déposer (lot 4), icônes et lancement

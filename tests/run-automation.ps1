@@ -21,6 +21,7 @@ Start-Sleep -Milliseconds 1500
 Add-Type -AssemblyName System.Drawing
 foreach ($c in $Commands) {
     Write-Output "> $c"
+    if ($c -like 'wait *') { Start-Sleep -Milliseconds ([int]$c.Split(' ')[1]); continue }
     & $Ctl $c.Split(' ')
     if ($c -like 'snapshot *' -or $c -like 'panel-shot *' -or $c -like 'picker-shot *') {
         $bmp = $c.Split(' ')[-1]

@@ -144,6 +144,80 @@ pub fn execute(line: &str) -> String {
                 _ => Err("usage: move <item> <container> <slot>".into()),
             }
         }
+        "drop" => {
+            // drop <id> <slot|-> <path>[|<path>…] — real drop-target code on a
+            // shell data object (no mouse simulation).
+            let slot = args.get(1).and_then(|s| s.parse::<usize>().ok());
+            let paths: Vec<String> = rest
+                .splitn(3, ' ')
+                .nth(2)
+                .unwrap_or_default()
+                .split('|')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            match id(0) {
+                Some(c) if !paths.is_empty() => match screen_point(c, slot) {
+                    Some(pt) => crate::shell::dragdrop::simulate_drop(c, &paths, pt),
+                    None => Err("no such container".into()),
+                },
+                _ => Err("usage: drop <id> <slot|-> <path>[|<path>…]".into()),
+            }
+        }
+        "ole-over" | "ole-leave" => match id(0) {
+            // External drag hovering / leaving a container (feedback, expand timer).
+            Some(c) => {
+                if cmd == "ole-over" {
+                    let slot = args.get(1).and_then(|s| s.parse::<usize>().ok());
+                    if let Some((x, y)) = screen_point(c, slot) {
+                        super::drag::drop_over(c, x, y, true);
+                    }
+                } else {
+                    super::drag::drop_leave(c);
+                }
+                Ok(with_app(|app| feedback(app, c)).unwrap_or_default())
+            }
+            None => Err("usage: ole-over <id> [slot] | ole-leave <id>".into()),
+        },
+        "drag" => {
+            // drag <src> <slot> <dst> <slot|-> [select <slot>…]: internal drag
+            // through the same code as the mouse path (start, over, drop).
+            let src = id(0);
+            let from = args.get(1).and_then(|s| s.parse::<usize>().ok());
+            let dst = id(2);
+            let to = args.get(3).and_then(|s| s.parse::<usize>().ok());
+            let extra: Vec<usize> = args.iter().skip(5).filter_map(|s| s.parse().ok()).collect();
+            match (src, from, dst) {
+                (Some(src), Some(from), Some(dst)) => with_app(|app| {
+                    let item = app
+                        .manager
+                        .get(src)
+                        .and_then(|c| c.slots.get(from))
+                        .ok_or("empty slot")?;
+                    if let Some(v) = app.views.get_mut(&src) {
+                        v.selection.clear();
+                        v.selection.insert(item);
+                        for s in &extra {
+                            if let Some(i) = app.manager.get(src).and_then(|c| c.slots.get(*s)) {
+                                v.selection.insert(i);
+                            }
+                        }
+                    }
+                    app.drag_start(src, item);
+                    let (x, y) = app.slot_center(dst, to).ok_or("no target")?;
+                    app.drag_over(Some((dst, x, y)));
+                    let slot = app
+                        .views
+                        .get(&dst)
+                        .and_then(|v| v.drop)
+                        .and_then(|f| f.slot);
+                    let n = app.drag_drop(Some(dst), slot);
+                    Ok(format!("moved {n} to slot {slot:?}"))
+                })
+                .unwrap_or(Err("busy".into())),
+                _ => Err("usage: drag <src> <slot> <dst> <slot|-> [select <slot>…]".into()),
+            }
+        }
         "save" => Ok(with_app(|app| app.save_now()).map_or("busy".into(), |r| r)),
         c if c.starts_with("picker") => crate::ui::picker::automation(c, &args, rest),
         c if c.starts_with("panel") => crate::ui::settings::automation(c, &args, rest),
@@ -250,4 +324,29 @@ pub(crate) fn write_bmp(path: &str, w: i32, h: i32, px: &[u8]) -> Result<(), Str
         data.extend(std::iter::repeat_n(0, row - written));
     }
     std::fs::write(path, data).map_err(|e| e.to_string())
+}
+
+/// Screen point at the centre of a slot (or body / title) of a container.
+fn screen_point(id: ContainerId, slot: Option<usize>) -> Option<(i32, i32)> {
+    with_app(|app| {
+        let (x, y) = app.slot_center(id, slot)?;
+        let hwnd = app.views.get(&id)?.hwnd;
+        let mut r = windows::Win32::Foundation::RECT::default();
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut r);
+        }
+        Some((r.left + x, r.top + y))
+    })
+    .flatten()
+}
+
+fn feedback(app: &mut App, id: ContainerId) -> String {
+    let v = app.views.get(&id);
+    let c = app.manager.get(id);
+    format!(
+        "drop={:?} temp_expanded={} minimized={}",
+        v.and_then(|v| v.drop),
+        v.is_some_and(|v| v.temp_expanded),
+        c.is_some_and(|c| c.minimized)
+    )
 }

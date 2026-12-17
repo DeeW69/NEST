@@ -12,6 +12,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+# Required by the #[implement] macro of the windows crate (COM objects).
+windows-core = "0.58"
 
 [dependencies.windows]
 version = "0.58"
