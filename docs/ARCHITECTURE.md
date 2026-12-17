@@ -7,7 +7,10 @@ src/
 ├── main.rs                 journalisation, instance unique, DPI per-monitor v2
 ├── app.rs                  état applicatif, fenêtre principale cachée, tray, menus, hook
 ├── container/
-│   ├── model.rs            modèle pur d'un container (rect, minimisé, verrouillé)
+│   ├── model.rs            modèle pur d'un container (rect, minimisé, verrouillé, grille)
+│   ├── grid.rs             GRID : dimensions validées, calcul de disposition (V0.2)
+│   ├── grid_picker.rs      GRID : machine à états du sélecteur 8 × 8 (V0.2)
+│   ├── slots.rs            occupation des cellules, prête pour la V0.3
 │   ├── manager.rs          collection + ordre de superposition (pur, testé)
 │   └── window.rs           HWND natif : classe, hit-test, peinture, entrées
 ├── desktop/
@@ -110,6 +113,17 @@ une surface à transparence par pixel.
 - `tracing` + `tracing-subscriber` (fmt) : journal dans `%LOCALAPPDATA%\NEST\logs\nest.log`,
   plafonné à 1 Mio avec une génération précédente.
 - Aucune autre dépendance. Aucune activité réseau.
+
+## D9 — GRID : logique pure, UI mince
+
+GRID (disposition interne, [GRID.md](GRID.md)) est intégrée au modèle existant
+(`Container::grid`, `Container::slots`), sans branche architecturale parallèle.
+Dimensions encapsulées dans `GridSize`, valide par construction (1..=8). Le calcul de
+disposition, la gestion de l'excédent et le sélecteur sont des types purs testés ; la
+popup Direct2D ne fera que relayer les événements et dessiner l'état. GRID ne touche
+ni `desktop/`, ni le Z-order, ni la minimisation. Les modules GRID portent
+temporairement `#![allow(dead_code)]`, à retirer quand l'UI V0.2 les utilisera
+(marqueur `TODO(V0.2 UI)`).
 
 ## D8 — Instance unique
 

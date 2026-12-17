@@ -44,7 +44,14 @@ sans `SHELLDLL_DefView`) → NEST en mode « desktop » ancré sur `Progman`.
 | Démarrage (log « starting » → « ready ») | ≈ 18 ms |
 | Exécutable | 284 Kio |
 
+## Non-régression après l'ajout du modèle GRID (V0.2 en cours)
+
+Sonde runtime relancée en Release : 0 échec, working set 11,3 Mo.
+
 ## Non validé automatiquement — à valider manuellement
+
+**Statut : en attente.** Aucun de ces points n'a encore été effectué ; ils ne sont pas
+considérés comme validés.
 
 Ces points demandent une vraie souris/clavier sur le bureau de l'utilisateur ; ils
 n'ont **pas** été simulés pour ne pas perturber la session en cours.

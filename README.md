@@ -6,8 +6,10 @@ NEST organise le bureau Windows en containers natifs, libres et superposables, q
 regroupent applications, raccourcis, fichiers et dossiers. 100 % Rust, Win32 natif,
 local, sans télémétrie, sans compte, sans droits administrateur.
 
-> État : **V0.1.0 — Foundation** (prototype d'intégration au bureau). Voir
-> [CHANGELOG.md](CHANGELOG.md) et [docs/VALIDATION-V0.1.md](docs/VALIDATION-V0.1.md).
+> État : **V0.1.0 — Foundation** (prototype d'intégration au bureau) ; V0.2.0 en cours
+> (modèle **GRID** prêt, UI à venir). Voir [docs/ROADMAP.md](docs/ROADMAP.md),
+> [CHANGELOG.md](CHANGELOG.md), [docs/GRID.md](docs/GRID.md) et
+> [docs/VALIDATION-V0.1.md](docs/VALIDATION-V0.1.md).
 
 ## Compiler et lancer
 

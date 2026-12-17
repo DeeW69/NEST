@@ -3,6 +3,25 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/),
 versionnement [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié] — V0.2.0 Customization (en cours)
+
+### Ajouté
+- **GRID** — modèle de disposition interne par container (`docs/GRID.md`) :
+  - `GridSize` / `GridConfig` : colonnes × lignes validées 1–8, Auto Resize / Fixed
+    Size, taille d'icône (24–256), espacements, marges, affichage des noms ;
+  - calcul de disposition DPI-aware, réduction des icônes bornée, défilement interne,
+    lignes d'excédent ;
+  - `Slots` : déplacer, échanger, cellules vides, transfert entre containers, aucun
+    élément perdu à la réduction de la grille ;
+  - `GridPicker` : sélecteur 8 × 8 (survol, clic, flèches, Entrée, Échap, annulation) ;
+  - `Container::apply_grid` : la grille ne change jamais la position ; elle est conservée
+    pendant la minimisation.
+- 33 tests unitaires GRID (53 au total).
+- `docs/ROADMAP.md` : feuille de route et critères d'acceptation, avec GRID.
+
+### Non encore fait
+- Popup Direct2D du sélecteur, entrée de menu « Grille… », rendu des cellules.
+
 ## [0.1.0] — 2026-12-17 — Foundation
 
 ### Ajouté

@@ -135,6 +135,29 @@ mod tests {
     }
 
     #[test]
+    fn grids_are_independent_between_containers() {
+        use crate::container::grid::GridConfig;
+        let mut m = ContainerManager::new();
+        let a = m.create("a", Rect::new(10, 10, 300, 200));
+        let b = m.create("b", Rect::new(40, 40, 300, 200));
+        let z_before = m.z_order().to_vec();
+        let rect_b = m.get(b).unwrap().rect;
+        m.get_mut(a)
+            .unwrap()
+            .apply_grid(GridConfig::new(8, 1, true).unwrap(), 30, 96);
+        assert_eq!(m.get(a).unwrap().grid.size().to_string(), "8 × 1");
+        assert_eq!(m.get(b).unwrap().grid, GridConfig::default());
+        assert_eq!(m.get(b).unwrap().rect, rect_b);
+        assert_eq!(
+            m.z_order(),
+            z_before.as_slice(),
+            "GRID never touches Z-order"
+        );
+        let d = m.duplicate(a, 24).unwrap();
+        assert_eq!(m.get(d).unwrap().grid, m.get(a).unwrap().grid);
+    }
+
+    #[test]
     fn duplicate_is_offset_unlocked_and_in_front_of_source() {
         let mut m = ContainerManager::new();
         let a = m.create("a", Rect::new(10, 10, 100, 100));
