@@ -10,8 +10,9 @@ versionnement [SemVer](https://semver.org/lang/fr/).
   l'état de l'application alors qu'il était déjà emprunté et retombait sur « zone de
   grille ». Le survol des boutons et le double-clic sur le titre d'un container
   verrouillé étaient touchés aussi. Les tests d'automatisation appelaient les
-  actions directement et ne passaient pas par ce chemin ; ils envoient désormais de
-  vrais messages `WM_LBUTTONDOWN` / `WM_LBUTTONUP` à la fenêtre de test.
+  actions directement et ne passaient pas par ce chemin. Correction vérifiée en
+  envoyant de vrais messages `WM_LBUTTONDOWN` / `WM_LBUTTONUP` à une instance de test
+  isolée ; clic réel à la souris en attente de confirmation manuelle.
 
 ## [0.2.0] — 2026-12-17 — Functional Desktop Containers
 
