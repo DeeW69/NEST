@@ -23,8 +23,17 @@ versionnement [SemVer](https://semver.org/lang/fr/).
   souris et au clavier, saisie Win + . et changement de DPI réel en attente de test
   manuel.
 
+- **Accessibilité UI Automation** des contrôles dessinés (boutons, interrupteurs,
+  curseurs, sections, options, grille, sélecteur de couleur) avec noms, types,
+  états, bornes et actions ; champs natifs nommés ; événements de focus. Vérifiée
+  par un client UIA dans un autre processus ; essai avec le Narrateur en attente
+  de test manuel.
+- État Disabled : « Réinitialiser » grisé quand il n'y a rien à rétablir.
+
 ### Modifié
 - L'ancien panneau à contrôles natifs est remplacé par la nouvelle fenêtre.
+- Le libellé « Système » du sélecteur de thème n'est plus serré (taille réduite
+  automatiquement quand un libellé ne tient pas).
 
 ### Corrigé
 - Boutons ⚙ et minimiser sans effet au clic réel : le hit-test des boutons relisait

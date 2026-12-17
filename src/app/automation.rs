@@ -310,9 +310,11 @@ pub fn execute(line: &str) -> String {
                 Some("dark") => Some(Some(false)),
                 Some("absent") => Some(None),
                 Some("off") => None,
-                _ => return "error: theme-simulate light|dark|absent|off".into(),
+                Some("contrast") => Some(Some(false)),
+                _ => return "error: theme-simulate light|dark|absent|contrast|off".into(),
             };
             crate::render::theme::system::set_override(value);
+            crate::render::theme::system::set_contrast_override(args.first() == Some(&"contrast"));
             // SendMessage: a pointer parameter below WM_USER cannot be posted.
             unsafe {
                 windows::Win32::UI::WindowsAndMessaging::SendMessageW(

@@ -22,11 +22,18 @@ thread_local! {
     /// Automation tests only: replaces the registry value
     /// (`Some(None)` = value absent). Never set in normal use.
     static OVERRIDE: Cell<Option<Option<bool>>> = const { Cell::new(None) };
+    static CONTRAST_OVERRIDE: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Automation tests: simulate the `AppsUseLightTheme` value.
 pub fn set_override(value: Option<Option<bool>>) {
     OVERRIDE.with(|o| o.set(value));
+}
+
+/// Automation tests: simulate the high contrast setting being on (the
+/// palette is still read from the current system colours).
+pub fn set_contrast_override(on: bool) {
+    CONTRAST_OVERRIDE.with(|o| o.set(on));
 }
 
 fn personalize_dword(name: windows::core::PCWSTR) -> Option<u32> {
@@ -63,6 +70,9 @@ pub fn system_uses_light_theme() -> Option<bool> {
 }
 
 pub fn high_contrast_on() -> bool {
+    if CONTRAST_OVERRIDE.with(Cell::get) {
+        return true;
+    }
     let mut hc = HIGHCONTRASTW {
         cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32,
         ..Default::default()

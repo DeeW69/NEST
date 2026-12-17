@@ -13,6 +13,7 @@
 //!   "Réinitialiser" restores the default appearance after confirmation.
 //! * Redrawn in place when the interface theme changes.
 
+mod access;
 pub mod layout;
 pub mod model;
 mod render;
@@ -47,9 +48,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     HTTOPLEFT, HTTOPRIGHT, IDC_ARROW, MINMAXINFO, MSG, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE,
     SW_SHOW, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_CLOSE,
     WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO,
-    WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_PAINT, WM_SETFOCUS, WM_SIZE,
-    WNDCLASSEXW, WS_CLIPCHILDREN, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+    WM_GETOBJECT, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_PAINT, WM_SETFOCUS,
+    WM_SIZE, WNDCLASSEXW, WS_CLIPCHILDREN, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
 
 use self::layout::{grid_cell_at, grid_cell_rect, layout, Layout, Section, WidgetId, GRID_N};
@@ -69,6 +70,7 @@ use crate::render::design::{tokens, typography};
 use crate::render::surface::Surface;
 use crate::render::theme::{self, ThemeMode};
 use crate::render::with_graphics;
+use crate::ui::uia;
 
 const CLASS: PCWSTR = w!("NEST.Settings");
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -117,6 +119,8 @@ struct Panel {
     brushes: HashMap<u32, HBRUSH>,
     surface: Surface,
     tracking: bool,
+    /// Last control announced to UI Automation as focused.
+    uia_focus: Option<i32>,
 }
 
 thread_local! {
@@ -256,6 +260,7 @@ fn open_with(id: ContainerId, activate: bool) {
             SendMessageW(e, EM_LIMITTEXT, WPARAM(limit), LPARAM(0));
         }
         set_font(e, font);
+        crate::ui::uia::name_native(e, &wid.name());
         edits.insert(cid, e);
     }
     let model = Model::from_container(&c);
@@ -282,6 +287,7 @@ fn open_with(id: ContainerId, activate: bool) {
         brushes: HashMap::new(),
         surface: Surface::new(),
         tracking: false,
+        uia_focus: None,
     };
     PANELS.with(|p| p.borrow_mut().insert(key(hwnd), panel));
     apply_dwm(hwnd);
@@ -655,7 +661,17 @@ fn cancel(hwnd: HWND) {
     }
 }
 
+/// "Réinitialiser" is enabled only when it would change something.
+fn reset_allowed(m: &Model) -> bool {
+    let mut d = m.clone();
+    d.reset_defaults();
+    d != *m
+}
+
 fn reset(hwnd: HWND, ask: bool) {
+    if !with_panel(hwnd, |p| reset_allowed(&p.model)).unwrap_or(false) {
+        return;
+    }
     if ask
         && !crate::ui::dialog::confirm(
             Some(hwnd),
@@ -831,6 +847,7 @@ fn on_button_down(hwnd: HWND, x: f32, y: f32) {
         Some(id) if id.is_text_input() => focus_widget(hwnd, id, false),
         _ => focus_window(hwnd),
     }
+    access::sync_focus(hwnd);
     if continuous {
         if let Some(id) = hit {
             drag_to(hwnd, &l, id, x, y, s);
@@ -943,6 +960,7 @@ fn focus_widget(hwnd: HWND, id: WidgetId, cues: bool) {
     } else {
         focus_window(hwnd);
     }
+    access::sync_focus(hwnd);
     invalidate(hwnd);
 }
 
@@ -950,7 +968,12 @@ fn navigate(hwnd: HWND, backwards: bool) {
     let Some((l, _)) = current_layout(hwnd) else {
         return;
     };
-    let order = l.focusables();
+    let can_reset = with_panel(hwnd, |p| reset_allowed(&p.model)).unwrap_or(false);
+    let order: Vec<WidgetId> = l
+        .focusables()
+        .into_iter()
+        .filter(|w| can_reset || *w != WidgetId::Reset)
+        .collect();
     if order.is_empty() {
         return;
     }
@@ -1180,6 +1203,7 @@ fn on_key(hwnd: HWND, k: Keys) -> bool {
         }
         _ => false,
     };
+    access::sync_focus(hwnd);
     invalidate(hwnd);
     used
 }
@@ -1235,6 +1259,7 @@ fn paint(hwnd: HWND, hdc: HDC) {
             edit_focus: p.edit_focus,
             preset_cursor: p.preset_cursor,
             grid: &p.grid,
+            reset_enabled: reset_allowed(&p.model),
             theme_mode: mode,
             active: active || app::automation_enabled(),
         };
@@ -1331,9 +1356,24 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             invalidate(hwnd);
             LRESULT(0)
         }
-        WM_ACTIVATE | WM_SETFOCUS | WM_KILLFOCUS => {
+        WM_SETFOCUS => {
+            // Announce the focused drawn control again (screen readers).
+            with_panel(hwnd, |p| p.uia_focus = None);
+            access::sync_focus(hwnd);
             invalidate(hwnd);
             DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_ACTIVATE | WM_KILLFOCUS => {
+            invalidate(hwnd);
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_GETOBJECT => match uia::on_get_object(hwnd, wparam, lparam, &access::SOURCE) {
+            Some(r) => r,
+            None => DefWindowProcW(hwnd, msg, wparam, lparam),
+        },
+        uia::WM_UIA_ACT => {
+            uia::run_pending(hwnd, &access::SOURCE);
+            LRESULT(0)
         }
         WM_GETMINMAXINFO => {
             let info = &mut *(lparam.0 as *mut MINMAXINFO);
@@ -1475,7 +1515,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             // Destroyed without a decision (container deleted, NEST quits):
             // never leave a GRID preview behind.
             grid_leave(hwnd);
+            uia::on_destroy(hwnd);
             if let Some(panel) = PANELS.with(|p| p.borrow_mut().remove(&key(hwnd))) {
+                for e in panel.edits.values() {
+                    uia::clear_native(*e);
+                }
                 delete_font(panel.font);
                 for b in panel.brushes.into_values() {
                     let _ = DeleteObject(b);

@@ -51,8 +51,22 @@ pub fn draw(
         tokens::BORDER,
         color(pal.border, a),
     );
-    let fmt = p.format(typography::BODY);
     let inner = 3.0 * p.scale;
+    // Body text when every label fits with some breathing room, else the
+    // smaller caption size (e.g. « Système » in the narrow sidebar).
+    let pad = tokens::SPACE_XS * p.scale;
+    let dot_w = 20.0 * p.scale;
+    let fits = |fmt: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat| {
+        segments.iter().enumerate().all(|(i, seg)| {
+            let s = segment_rect(r, segments.len(), i).inset(inner);
+            let avail = s.width() - 2.0 * pad - if seg.dot.is_some() { dot_w } else { 0.0 };
+            p.measure(seg.label, fmt, 10_000.0).0 <= avail
+        })
+    };
+    let fmt = p
+        .format(typography::BODY)
+        .filter(|f| fits(f))
+        .or_else(|| p.format(typography::CAPTION));
     for (i, seg) in segments.iter().enumerate() {
         let s = segment_rect(r, segments.len(), i).inset(inner);
         let is_sel = i == selected;

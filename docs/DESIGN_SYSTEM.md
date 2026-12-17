@@ -125,7 +125,44 @@ sans redémarrage. Un vrai changement du thème Windows reste un test manuel.
   changement de thème redessine la fenêtre ouverte sans perdre les modifications en
   cours. L'aperçu du titre garde les couleurs du container.
 
-Limites connues (lot 3) : la boîte de confirmation est encore la boîte native
-(thémée au lot 6) ; pas encore de fournisseur UI Automation pour les contrôles
-dessinés (lot 4) ; le survol de la grille ne se teste en automatisation qu'au moment
+- **États** : Normal, Hover, Pressed, Focused (anneau visible seulement en
+  navigation clavier), Selected (navigation, options, pastille courante),
+  Disabled (« Réinitialiser » quand il n'y a rien à rétablir : grisé, ignoré par Tab,
+  par le clic et par UI Automation).
+- Le contrôle segmenté passe en taille Caption quand un libellé ne tient pas
+  (sélecteur de thème de la barre latérale).
+
+Limite connue : le survol de la grille ne se teste en automatisation qu'au moment
 du survol (le vrai curseur étant ailleurs, Windows envoie aussitôt `WM_MOUSELEAVE`).
+
+## Accessibilité (`ui/uia.rs`)
+
+Les contrôles dessinés sont exposés à UI Automation (Narrateur, NVDA, Accès vocal,
+outils de test) par un fournisseur côté serveur (`WM_GETOBJECT`) :
+
+| Contrôle | Type UIA | Motif |
+|---|---|---|
+| Boutons, Fermer, pastilles de couleur | Button | Invoke |
+| Interrupteurs | Button | Toggle |
+| Curseurs, barre de teinte | Slider | RangeValue (bornes et pas) |
+| Sections, options segmentées (thème, couleur, dimensionnement) | TabItem / RadioButton | SelectionItem |
+| Grille 8 × 8 | Custom | Value (« 5 × 4 », modifiable) |
+| Carré saturation / luminosité | Custom | Value (« #3366CC », modifiable) |
+| Titre, HEX, R / V / B | Edit natif | nommé par Dynamic Annotation |
+
+- Chaque fenêtre décrit ses contrôles en une liste de nœuds recalculée à la
+  demande (jamais désynchronisée) ; aucune mise en cache, aucun thread.
+- `ProviderOptions_UseComThreading` : le thread d'interface est un STA, COM y
+  ramène les appels des clients.
+- Les actions demandées par un client sont postées à la fenêtre et exécutées par
+  sa boucle de messages (un bouton peut fermer la fenêtre).
+- Un événement de focus UIA est émis quand le contrôle focalisé change.
+- Vérifié avec `examples/uia_probe.rs` (client UIA dans un autre processus) :
+  noms, types, états, bornes, Invoke, Toggle, Select, SetValue, valeur hors bornes
+  refusée.
+
+**Animations** : NEST n'en a aucune (les états changent au message suivant), donc
+rien à désactiver quand Windows réduit les animations ; aucun rendu au repos.
+**Contraste élevé** : prioritaire sur tous les modes, palette lue dans les
+couleurs système ; vérifié par `theme-simulate contrast` (simulation en lecture
+seule, le réglage Windows n'est pas modifié).

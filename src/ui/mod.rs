@@ -7,6 +7,7 @@ pub mod dialog;
 pub mod picker;
 pub mod prompt;
 pub mod settings;
+pub mod uia;
 
 use windows::core::{Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};

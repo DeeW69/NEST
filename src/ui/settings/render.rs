@@ -32,6 +32,8 @@ pub struct View<'a> {
     pub edit_focus: Option<WidgetId>,
     pub preset_cursor: usize,
     pub grid: &'a GridPicker,
+    /// "Réinitialiser" would change something.
+    pub reset_enabled: bool,
     pub theme_mode: ThemeMode,
     pub active: bool,
 }
@@ -43,7 +45,7 @@ impl View<'_> {
             pressed: self.pressed == Some(id) && self.hover == Some(id),
             focused: self.cues && self.focus == Some(id),
             selected: false,
-            disabled: false,
+            disabled: id == WidgetId::Reset && !self.reset_enabled,
         }
     }
 
@@ -265,6 +267,7 @@ fn draw_widget(p: &Painter, t: &Theme, v: &View, w: &Widget) {
                     c,
                     Interaction {
                         hover: v.hover == Some(w.id) && v.hover_part == Some(i),
+                        pressed: st.pressed && v.pressed_part == Some(i),
                         selected: c == current,
                         focused: st.focused && v.preset_cursor == i,
                         ..Interaction::default()

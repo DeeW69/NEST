@@ -90,7 +90,6 @@ impl WidgetId {
     }
 
     /// Accessible name.
-    #[allow(dead_code)] // TODO(lot 4): UI Automation provider.
     pub fn name(self) -> String {
         match self {
             Self::Close => "Fermer".into(),
