@@ -74,6 +74,13 @@ impl Rgb {
         Self(f(self.0), f(self.1), f(self.2))
     }
 
+    /// Linear mix toward `other`: 0.0 = self, 1.0 = other.
+    pub fn mix(self, other: Rgb, t: f32) -> Self {
+        let t = t.clamp(0.0, 1.0);
+        let f = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
+        Self(f(self.0, other.0), f(self.1, other.1), f(self.2, other.2))
+    }
+
     /// Relative luminance 0..1 (sRGB approximation), used for contrast.
     pub fn luminance(self) -> f32 {
         (0.2126 * f32::from(self.0) + 0.7152 * f32::from(self.1) + 0.0722 * f32::from(self.2))
@@ -183,6 +190,9 @@ mod tests {
         assert_eq!(Rgb(100, 100, 100).shade(1.0), Rgb(255, 255, 255));
         assert!(Rgb(255, 255, 255).luminance() > 0.99);
         assert!(Rgb(0, 0, 0).luminance() < 0.01);
+        assert_eq!(Rgb(0, 0, 0).mix(Rgb(200, 100, 50), 0.5), Rgb(100, 50, 25));
+        assert_eq!(Rgb(1, 2, 3).mix(Rgb(9, 9, 9), 0.0), Rgb(1, 2, 3));
+        assert_eq!(Rgb(1, 2, 3).mix(Rgb(9, 9, 9), 7.0), Rgb(9, 9, 9));
     }
 
     #[test]

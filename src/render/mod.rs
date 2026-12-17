@@ -9,8 +9,10 @@
 //! Software rendering is deliberate: the result must be read back into a DIB
 //! anyway, and it avoids loading GPU drivers into the process (memory).
 
+pub mod design;
 pub mod draw;
 pub mod surface;
+pub mod theme;
 
 use std::cell::OnceCell;
 
@@ -33,6 +35,8 @@ pub struct Graphics {
     pub dwrite: IDWriteFactory,
     /// "Segoe Fluent Icons" (Windows 11) or "Segoe MDL2 Assets" (Windows 10).
     pub icon_font: Option<&'static str>,
+    /// "Segoe UI Variable" is installed (Windows 11).
+    pub variable_font: bool,
 }
 
 thread_local! {
@@ -65,11 +69,15 @@ impl Graphics {
             let icon_font = ["Segoe Fluent Icons", "Segoe MDL2 Assets"]
                 .into_iter()
                 .find(|name| font_exists(&dwrite, name));
-            tracing::info!("graphics ready, icon font: {icon_font:?}");
+            let variable_font = font_exists(&dwrite, "Segoe UI Variable Text");
+            tracing::info!(
+                "graphics ready, icon font: {icon_font:?}, variable font: {variable_font}"
+            );
             Ok(Self {
                 d2d,
                 dwrite,
                 icon_font,
+                variable_font,
             })
         }
     }
