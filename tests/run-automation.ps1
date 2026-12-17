@@ -22,7 +22,7 @@ Add-Type -AssemblyName System.Drawing
 foreach ($c in $Commands) {
     Write-Output "> $c"
     & $Ctl $c.Split(' ')
-    if ($c -like 'snapshot *') {
+    if ($c -like 'snapshot *' -or $c -like 'panel-shot *') {
         $bmp = $c.Split(' ', 3)[2]
         Start-Sleep -Milliseconds 100
         if (Test-Path $bmp) {

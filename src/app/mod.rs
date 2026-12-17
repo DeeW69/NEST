@@ -7,7 +7,7 @@
 //! loops (menus, dialogs) always run with the state released: input handlers
 //! return an [`Action`] that is performed afterwards.
 
-mod automation;
+pub(crate) mod automation;
 mod drag;
 mod view;
 
@@ -340,6 +340,7 @@ impl App {
                 let _ = DestroyWindow(view.hwnd);
             }
         }
+        crate::ui::settings::close_for(id);
         tracing::info!("container {id} deleted");
     }
 

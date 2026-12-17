@@ -3,12 +3,30 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/),
 versionnement [SemVer](https://semver.org/lang/fr/).
 
-## [Non publié] — V0.2.0 Customization (en cours)
+## [Non publié] — V0.2.0 Functional Desktop Containers (en cours)
 
 ### Ajouté
+- **Lot 1 — Rendu et barre de titre** : rendu Direct2D/DirectWrite logiciel présenté par
+  `UpdateLayeredWindow` (transparence native, opacité du fond indépendante du texte,
+  emojis couleur, coins arrondis, ombre, bordure) ; boutons ⚙ et minimiser/déployer
+  avec survol, appui, infobulles et zones de clic adaptées au DPI ; ⚙ accessible en
+  mode minimisé ; « Paramètres… » et « Grille… » dans le menu contextuel ; rendu
+  événementiel coalescé (`WM_NEST_RENDER`).
+- **Lot 2 — Panneau de personnalisation** (une fenêtre par container, focus pris
+  temporairement pour la saisie et Win + .) :
+  - Général : titre avec emoji, afficher le titre, verrouiller ;
+  - Apparence : couleurs fond/titre/texte/bordure (sélecteur Windows + saisie HEX ou
+    RGB), opacité, épaisseur de bordure, rayon, ombre ;
+  - Disposition : bouton GRID, Auto Resize / Fixed Size, taille d'icônes 24–96,
+    espacements horizontal/vertical, marges, affichage des noms ;
+  - application en temps réel ; Fermer, Annuler (restaure l'état d'ouverture),
+    Réinitialiser (apparence et disposition par défaut, grille conservée) ;
+  - navigation clavier (Tab, Entrée, Échap), adaptation au changement de DPI.
+- Canal d'automatisation local (`NEST_AUTOMATION=1`, `NEST_DATA_DIR`) pour des tests
+  sans simulation souris/clavier : instance isolée, captures du rendu et du panneau.
 - **GRID** — modèle de disposition interne par container (`docs/GRID.md`) :
   - `GridSize` / `GridConfig` : colonnes × lignes validées 1–8, Auto Resize / Fixed
-    Size, taille d'icône (24–256), espacements, marges, affichage des noms ;
+    Size, taille d'icône (24–96), espacements, marges, affichage des noms ;
   - calcul de disposition DPI-aware, réduction des icônes bornée, défilement interne,
     lignes d'excédent ;
   - `Slots` : déplacer, échanger, cellules vides, transfert entre containers, aucun
@@ -19,8 +37,18 @@ versionnement [SemVer](https://semver.org/lang/fr/).
 - 33 tests unitaires GRID (53 au total).
 - `docs/ROADMAP.md` : feuille de route et critères d'acceptation, avec GRID.
 
+### Vérifié automatiquement (instance isolée)
+- Panneau : les trois onglets s'affichent ; titre, couleur, opacité et taille d'icône
+  modifiés depuis les contrôles sont appliqués en direct au container ; Annuler
+  restaure exactement l'état initial (titre, couleur, taille 448×432) ; Réinitialiser
+  et Fermer fonctionnent.
+
+### En attente de test manuel
+- Clic réel sur ⚙, sélecteur de couleur Windows, panneau d'emojis Win + ., Tab/Échap.
+
 ### Non encore fait
-- Popup Direct2D du sélecteur, entrée de menu « Grille… », rendu des cellules.
+- Popup du sélecteur GRID (lot 3), glisser-déposer (lot 4), icônes et lancement
+  (lot 5), persistance (lot 6).
 
 ## [0.1.0] — 2026-12-17 — Foundation
 

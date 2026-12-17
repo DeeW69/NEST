@@ -145,6 +145,7 @@ pub fn execute(line: &str) -> String {
             }
         }
         "save" => Ok(with_app(|app| app.save_now()).map_or("busy".into(), |r| r)),
+        c if c.starts_with("panel") => crate::ui::settings::automation(c, &args, rest),
         "default-grid" => Ok(format!("{:?}", GridConfig::default())),
         "quit" => {
             unsafe {
@@ -212,6 +213,13 @@ fn snapshot(app: &mut App, id: ContainerId, path: &str) -> Result<String, String
     if px.is_empty() || (sw, sh) != (w, h) {
         return Err(format!("surface {sw}x{sh} vs window {w}x{h}"));
     }
+    write_bmp(path, w, h, px)?;
+    Ok(format!("snapshot {w}x{h} -> {path}"))
+}
+
+/// Write top-down premultiplied BGRA pixels, composited over mid-grey, as a
+/// 24-bit BMP (opaque pixels are written unchanged).
+pub(crate) fn write_bmp(path: &str, w: i32, h: i32, px: &[u8]) -> Result<(), String> {
     let row = (w as usize * 3).div_ceil(4) * 4;
     let mut data = Vec::with_capacity(54 + row * h as usize);
     let size = 54 + row * h as usize;
@@ -240,6 +248,5 @@ fn snapshot(app: &mut App, id: ContainerId, path: &str) -> Result<String, String
         }
         data.extend(std::iter::repeat_n(0, row - written));
     }
-    std::fs::write(path, data).map_err(|e| e.to_string())?;
-    Ok(format!("snapshot {w}x{h} -> {path}"))
+    std::fs::write(path, data).map_err(|e| e.to_string())
 }
