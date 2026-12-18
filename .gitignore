@@ -1,1 +1,35 @@
-/target
+# Rust build output (Cargo.lock is kept: NEST is an application)
+/target/
+**/*.rs.bk
+*.pdb
+
+# Runtime logs and local NEST data copied for debugging
+*.log
+logs/
+containers.json
+containers.json.bak
+
+# Test captures and temporary files
+*.bmp
+*.tmp
+*.temp
+*~
+
+# Local secrets and environment
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+
+# Editors and tools (local settings)
+.vscode/
+.idea/
+*.code-workspace
+.claude/settings.local.json
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/

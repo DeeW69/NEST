@@ -6,16 +6,68 @@ NEST organise le bureau Windows en containers natifs, libres et superposables, q
 regroupent applications, raccourcis, fichiers et dossiers. 100 % Rust, Win32 natif,
 local, sans télémétrie, sans compte, sans droits administrateur.
 
-> État : **V0.2.0 — Functional Desktop Containers**. Fonctionnalités vérifiées
-> automatiquement sur une instance isolée ; les tests manuels (souris, clavier, vrai
-> bureau) restent à effectuer : voir [docs/VALIDATION-V0.2.md](docs/VALIDATION-V0.2.md).
-> Interface : thème Système / Clair / Sombre, design system, accessibilité UI
-> Automation ; validation dans [docs/VALIDATION-UI.md](docs/VALIDATION-UI.md).
-> Voir aussi [docs/ROADMAP.md](docs/ROADMAP.md) et [CHANGELOG.md](CHANGELOG.md).
+> État : **V0.2.0 — Functional Desktop Containers**, plus les travaux « UI Refinement
+> & Adaptive Theme Engine » non encore publiés (section « Non publié » du
+> [CHANGELOG.md](CHANGELOG.md)). Fonctionnalités vérifiées automatiquement sur une
+> instance isolée ; les tests manuels (souris, clavier, Narrateur, vrai bureau)
+> restent à effectuer : voir [docs/VALIDATION-V0.2.md](docs/VALIDATION-V0.2.md) et
+> [docs/VALIDATION-UI.md](docs/VALIDATION-UI.md). Projet en développement, pas encore
+> de version stable. Feuille de route : [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## Objectifs
+
+- Des containers de bureau **indépendants**, que l'on place, redimensionne,
+  superpose et minimise librement.
+- Une application **native et légère** : aucun navigateur embarqué, aucun serveur,
+  aucune scrutation permanente (CPU nul au repos).
+- **Sans risque pour les fichiers** : un élément de container est une référence.
+- Compatible avec Explorer.exe et avec un shell alternatif.
+
+## Fonctionnalités disponibles
+
+- Containers en fenêtres natives : création, suppression, duplication, déplacement,
+  redimensionnement, chevauchement, ordre de superposition, verrouillage,
+  minimisation au titre, absents de la barre des tâches et d'Alt+Tab.
+- Grille interne par container (1 × 1 à 8 × 8, sélecteur 8 × 8), modes Auto Resize
+  et Fixed Size.
+- Éléments : glisser-déposer OLE depuis le bureau ou l'Explorateur, ajout par boîte
+  de dialogue, icônes natives, lancement, réorganisation et transfert entre
+  containers, menu d'élément (emplacement, renommer, retirer, propriétés).
+- Mode Organisation facultatif pour les raccourcis du bureau (confirmation
+  explicite, restauration possible).
+- Personnalisation : titre avec emojis, couleurs, opacité, bordure, rayon, ombre,
+  disposition.
+- Interface : thème Système / Clair / Sombre (contraste élevé prioritaire), design
+  system commun, fenêtre de paramètres et boîtes de dialogue NEST, menus et
+  infobulles natifs au thème, accessibilité UI Automation.
+- Persistance : configuration versionnée, écriture atomique, copie `.bak` et
+  sauvegardes.
+
+## Architecture technique
+
+- **Langage** : Rust (édition 2021), crate `windows` 0.58 (API Win32 et COM).
+- **Fenêtres** : Win32 natif. Containers en fenêtres en couches
+  (`UpdateLayeredWindow`), ancrés dans l'ordre Z au-dessus du bureau, sans
+  reparentage.
+- **Rendu** : Direct2D et DirectWrite (texte, emojis couleur, icônes Segoe Fluent),
+  DWM pour les coins arrondis et les ombres des fenêtres d'interface.
+- **Shell** : OLE (`IDropTarget`), extraction d'icônes sur un thread STA dédié,
+  `ShellExecuteExW`.
+- **Accessibilité** : fournisseur UI Automation côté serveur.
+- **Données** : JSON (`serde`), journal `tracing`.
+- Un seul thread d'interface piloté par les messages Windows ; aucun minuteur
+  permanent.
+
+Décisions techniques : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ; interface :
+[docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md).
+
+## Prérequis
+
+- Windows 10 (1903 ou plus récent) ou Windows 11, x64.
+- Rust stable avec la cible `x86_64-pc-windows-msvc` et les Build Tools Visual
+  Studio (éditeur de liens MSVC).
 
 ## Compiler et lancer
-
-Prérequis : Rust stable, cible `x86_64-pc-windows-msvc`.
 
 ```powershell
 cargo build --release
@@ -54,20 +106,47 @@ fois) déplace un raccourci, et il peut toujours être remis sur le bureau
 `%LOCALAPPDATA%\NEST\` : `containers.json` (+ `.bak`, `backups\`), `shortcuts\` et
 `organize-journal.log` (mode Organisation), `logs\nest.log`.
 
-## Développement
+## Tests
+
+Tests automatisés (exécutés aussi par la CI GitHub Actions) :
 
 ```powershell
-cargo fmt
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --locked --release
+```
+
+Vérifications locales sur une **instance isolée** (dossier de données temporaire,
+canal d'automatisation `NEST_AUTOMATION=1`). Elles ouvrent des fenêtres et ne
+tournent donc pas dans la CI :
+
+```powershell
 cargo build --release --examples
-# Tests d'interface sur une instance isolée (ne touche pas à votre NEST) :
 .\tests\run-automation.ps1 -Exe target\release\nest.exe -Ctl target\release\examples\nestctl.exe -Commands @('list')
 # Mesures (démarrage, CPU au repos, mémoire, handles, GDI/USER, boucle de fuites) :
 .\tests\measure.ps1 -Exe target\release\nest.exe -Ctl target\release\examples\nestctl.exe
+# Sonde de non-régression sur une instance lancée :
+.\target\release\examples\probe.exe <pid>
 ```
 
-Architecture et décisions : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ·
-GRID : [docs/GRID.md](docs/GRID.md) · glisser-déposer : [docs/DRAGDROP.md](docs/DRAGDROP.md) ·
-persistance : [docs/PERSISTENCE.md](docs/PERSISTENCE.md) ·
-design system et thèmes : [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md).
+Les validations manuelles (gestes réels, Narrateur, DPI réel, multi-écrans) sont
+listées dans `docs/VALIDATION-*.md` et ne sont pas automatisées.
+
+## Limitations connues
+
+- Pas de démarrage automatique avec Windows (prévu en V0.3.0).
+- Pas d'import / export de configuration (prévu en V0.3.0).
+- Tests manuels en attente : voir `docs/VALIDATION-V0.2.md` et
+  `docs/VALIDATION-UI.md`.
+- Menus sombres : API uxtheme non documentée (Windows 10 1903 et plus récent) ;
+  apparence système sinon.
+- Testé sur Windows 11 uniquement à ce jour.
+
+## Contribuer et sécurité
+
+[CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md).
+
+Autres documents : GRID [docs/GRID.md](docs/GRID.md) · glisser-déposer
+[docs/DRAGDROP.md](docs/DRAGDROP.md) · persistance
+[docs/PERSISTENCE.md](docs/PERSISTENCE.md).

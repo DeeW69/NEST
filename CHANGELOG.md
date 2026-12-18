@@ -62,6 +62,13 @@ versionnement [SemVer](https://semver.org/lang/fr/).
   et script `tests\measure.ps1` (démarrage, CPU au repos, mémoire, handles, GDI/USER,
   boucle de fuites). Résultats dans `docs/VALIDATION-UI.md`.
 
+### Projet
+- Intégration continue GitHub Actions (runner Windows) : `cargo fmt`, `clippy`
+  `-D warnings`, `cargo test` et build Release, avec `--locked`. Les validations
+  interactives restent manuelles.
+- `CONTRIBUTING.md`, `SECURITY.md`, `.gitignore` adapté à Rust et Windows, README
+  complété (objectifs, architecture, prérequis, tests, limitations).
+
 ### Corrigé
 - Boutons ⚙ et minimiser sans effet au clic réel : le hit-test des boutons relisait
   l'état de l'application alors qu'il était déjà emprunté et retombait sur « zone de
