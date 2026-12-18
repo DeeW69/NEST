@@ -202,3 +202,54 @@ l'instance de l'utilisateur n'est jamais touchée. En usage normal, le canal est
 
 `opt-level = "s"` (avec LTO et strip) : 599 Ko au lieu de 776 Ko en `opt-level = 3`,
 le temps de rendu étant dominé par Direct2D et non par le code de NEST.
+
+## D15 — Éléments : références physiques, suivi des originaux sans surveillance
+
+**Problème constaté.** Un dossier `__JEUX` affiché dans un container n'était plus
+accessible depuis « Enregistrer sous » de Word. Diagnostic : NEST n'avait ni copié ni
+déplacé le dossier ; il avait été déplacé, avec tout le contenu du bureau, vers
+`Documents\Sauvegarde-Du-Bureau` par un glisser dans un gestionnaire de fichiers. NEST
+gardait l'ancien chemin et continuait d'afficher l'élément sans signaler qu'il
+n'existait plus.
+
+**Principe.** Un container est un objet visuel. Un élément est une **référence** vers
+un vrai fichier ou dossier Windows (`target`, chemin physique) ; nom personnalisé et
+case sont des métadonnées de NEST. Les originaux ne dépendent jamais de NEST : arrêté,
+NEST ne cache ni ne bloque rien, et les applications utilisent les chemins Windows
+habituels.
+
+**Options évaluées pour suivre les changements faits hors de NEST.**
+
+- `ReadDirectoryChangesW` / `SHChangeNotifyRegister` sur les dossiers parents :
+  rejeté. Un handle ouvert sur un dossier peut empêcher l'utilisateur de renommer
+  ou de déplacer ce dossier ou ses parents pendant que NEST tourne, et
+  `SHChangeNotify` dépend des applications qui émettent les notifications.
+- Scrutation périodique : rejetée (pas de travail au repos).
+- **Retenu : identité du fichier.** À l'ajout, NEST lit l'identifiant de fichier
+  (`FileIdInfo`, 128 bits) et le numéro de série du volume. Quand le chemin n'existe
+  plus, `OpenFileById` puis `GetFinalPathNameByHandleW` donnent le chemin actuel du
+  même objet, comme le suivi de liens de Windows. Aucun handle n'est conservé.
+  L'objet retrouvé dans la Corbeille est traité comme supprimé.
+
+**Quand vérifier.** Au démarrage, à chaque changement de fenêtre au premier plan
+(minuterie unique de 200 ms), à l'ouverture d'un élément et de son menu. Une requête
+d'attributs par élément, aucun travail au repos.
+
+**Limites.** Un déplacement vers un autre volume, une copie suivie d'une suppression,
+ou un élément enregistré par une ancienne version sans identité ne peuvent pas être
+suivis automatiquement. L'élément est alors marqué introuvable (icône estompée, pastille
+« ! »), et « Indiquer le nouvel emplacement… » le rattache. Les autres éléments
+introuvables du même ancien dossier qui existent dans le nouveau sont proposés en une
+fois.
+
+**Opérations disque explicites.** Chacune est un choix distinct du menu, jamais une
+conséquence d'une autre action :
+
+- « Nouveau dossier… » crée un vrai dossier, sans jamais remplacer l'existant ;
+- « Renommer sur le disque… » utilise `MoveFileExW` sans remplacement ;
+- « Supprimer du disque… » envoie à la Corbeille après confirmation, avec un
+  avertissement de Windows si le volume n'a pas de Corbeille ;
+- « Retirer du container » ne touche jamais au disque.
+
+Aucune dépendance à Explorer.exe : seules des API de `kernel32` et `shell32` sont
+utilisées, ainsi que la boîte de dialogue de fichiers standard.

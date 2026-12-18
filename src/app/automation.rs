@@ -226,6 +226,61 @@ pub fn execute(line: &str) -> String {
             }
             None => Err("usage: launch <item>".into()),
         },
+        "check-paths" => {
+            super::check_paths();
+            Ok(with_app(list).unwrap_or_default())
+        }
+        "relink" => match args.first().and_then(|s| s.parse::<u64>().ok()) {
+            // relink <item> <path>: like "Indiquer le nouvel emplacement",
+            // then the siblings found in the new folder (no confirmation).
+            Some(item) => match super::item(item) {
+                Some(it) => {
+                    let path = rest.split_once(' ').map(|x| x.1.trim()).unwrap_or_default();
+                    let n = super::relink_items(&[(item, path.to_string())]);
+                    let more =
+                        crate::shell::item_menu::relink_siblings(item, &it.target, path, false);
+                    Ok(format!("relinked {n} + {more} sibling(s)"))
+                }
+                None => Err("no such item".into()),
+            },
+            None => Err("usage: relink <item> <path>".into()),
+        },
+        "copy-path" => {
+            // copy-path <item>…: clipboard content read back.
+            let items: Vec<u64> = args.iter().filter_map(|s| s.parse().ok()).collect();
+            let text = crate::shell::item_menu::paths_text(&items);
+            if crate::shell::fsref::copy_text(&text) {
+                Ok(format!(
+                    "clipboard={:?}",
+                    crate::shell::fsref::clipboard_text().unwrap_or_default()
+                ))
+            } else {
+                Err("clipboard busy".into())
+            }
+        }
+        "rename-disk" => match args.first().and_then(|s| s.parse::<u64>().ok()) {
+            Some(item) => {
+                let name = rest.split_once(' ').map(|x| x.1).unwrap_or_default();
+                crate::shell::item_menu::rename_item_on_disk(item, name)
+                    .map(|p| format!("renamed -> {p}"))
+            }
+            None => Err("usage: rename-disk <item> <name>".into()),
+        },
+        "new-folder" => match id(0) {
+            // new-folder <container> <parent>|<name>
+            Some(c) => {
+                let spec = rest.split_once(' ').map(|x| x.1).unwrap_or_default();
+                let (parent, name) = spec.split_once('|').unwrap_or((spec, ""));
+                match super::create_folder_in(c, None, parent.trim(), name) {
+                    Ok(p) => Ok(format!("created {}", p.display())),
+                    Err(crate::shell::fsref::CreateError::Exists(p)) => {
+                        Err(format!("exists (nothing changed): {}", p.display()))
+                    }
+                    Err(crate::shell::fsref::CreateError::Other(e)) => Err(e),
+                }
+            }
+            None => Err("usage: new-folder <id> <parent>|<name>".into()),
+        },
         "rename" => match args.first().and_then(|s| s.parse::<u64>().ok()) {
             Some(item) => {
                 let name = rest.split_once(' ').map(|x| x.1).unwrap_or_default();
@@ -380,12 +435,14 @@ fn list(app: &mut App) -> String {
             if let Some(item) = c.slots.get(idx).and_then(|i| c.item(i)) {
                 let _ = writeln!(
                     out,
-                    "  slot {idx} item {} kind={:?} name={:?} target={:?} organized={}",
+                    "  slot {idx} item {} kind={:?} name={:?} target={:?} organized={} missing={} file_ref={}",
                     item.id,
                     item.kind,
                     item.display_name(),
                     item.target,
-                    item.organized.is_some()
+                    item.organized.is_some(),
+                    item.missing,
+                    item.file_ref.is_some()
                 );
             }
         }

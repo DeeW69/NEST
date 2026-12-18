@@ -58,6 +58,8 @@ const TIMER_RESTACK: usize = 1;
 const TIMER_RESCUE: usize = 2;
 /// Debounced save of the configuration.
 const TIMER_SAVE: usize = 3;
+/// One-shot check of the items' paths after an event (foreground change).
+const TIMER_PATHS: usize = 4;
 const SAVE_DELAY_MS: u32 = 800;
 
 // Menu command ids.
@@ -80,6 +82,7 @@ mod cmd {
     pub const DELETE: u32 = 205;
     pub const SETTINGS: u32 = 206;
     pub const GRID: u32 = 207;
+    pub const NEW_FOLDER: u32 = 208;
 
     pub const RESTORE_ALL: u32 = 109;
     pub const THEME_SYSTEM: u32 = 110;
@@ -223,11 +226,7 @@ pub fn perform(action: Action) {
         Action::OpenGridPicker(id) => crate::ui::picker::open(id, None, None),
         Action::ContainerMenu(id, slot) => show_container_menu(id, slot),
         Action::ItemMenu(id, item) => show_item_menu(id, item),
-        Action::Launch(item) => {
-            if let Some(path) = with_app(|app| app.item_path(item)).flatten() {
-                crate::shell::launch::open(&path);
-            }
-        }
+        Action::Launch(item) => open_item(item),
     }
 }
 
@@ -436,6 +435,125 @@ pub fn restore_all_organized() -> usize {
         .count()
 }
 
+/// Re-check every item against the file system now.
+pub fn check_paths() {
+    with_app(|app| app.check_paths());
+}
+
+/// Open an item: follows a rename or move done outside NEST first, and
+/// offers to re-link an item whose original cannot be found.
+pub fn open_item(item: ItemId) {
+    check_paths();
+    let Some(it) = self::item(item) else { return };
+    if it.missing && it.is_tracked() {
+        crate::shell::item_menu::offer_relink(item);
+    } else {
+        crate::shell::launch::open(it.effective_path());
+    }
+}
+
+/// Point items at new paths (explicit user choice). Nothing is moved.
+pub fn relink_items(changes: &[(ItemId, String)]) -> usize {
+    with_app(|app| {
+        let mut owners = Vec::new();
+        let mut n = 0;
+        for (item, path) in changes {
+            let Some(owner) = app.manager.owner_of(*item) else {
+                continue;
+            };
+            if let Some(it) = app.manager.get_mut(owner).and_then(|c| c.item_mut(*item)) {
+                if !it.is_tracked() {
+                    continue;
+                }
+                tracing::info!("item {item} re-linked: {:?} -> {path:?}", it.target);
+                let is_dir = std::path::Path::new(path).is_dir();
+                it.retarget(path, is_dir);
+                it.file_ref = crate::shell::fsref::file_ref(path);
+                n += 1;
+                if !owners.contains(&owner) {
+                    owners.push(owner);
+                }
+            }
+        }
+        for o in owners {
+            app.update(o, |_| {});
+        }
+        n
+    })
+    .unwrap_or(0)
+}
+
+/// Other missing items that can follow a re-link from `old_parent` to
+/// `new_parent` (same file name found there).
+pub fn relink_candidates(
+    except: ItemId,
+    old_parent: &std::path::Path,
+    new_parent: &std::path::Path,
+) -> Vec<(ItemId, String)> {
+    with_app(|app| {
+        let missing: Vec<(ItemId, String)> = app
+            .manager
+            .iter()
+            .flat_map(|c| c.items.iter())
+            .filter(|i| i.id != except && i.missing && i.is_tracked())
+            .map(|i| (i.id, i.target.clone()))
+            .collect();
+        crate::shell::fsref::candidates(&missing, old_parent, new_parent, |p| p.exists())
+    })
+    .unwrap_or_default()
+}
+
+/// A file or folder was renamed on disk by NEST: every item at or below
+/// the old path follows. Returns how many items changed.
+pub fn rebase_items(old: &str, new: &str) -> usize {
+    with_app(|app| {
+        let mut owners = Vec::new();
+        let mut n = 0;
+        let ids: Vec<ContainerId> = app.manager.iter().map(|c| c.id).collect();
+        for id in ids {
+            if let Some(c) = app.manager.get_mut(id) {
+                for it in c.items.iter_mut().filter(|i| i.is_tracked()) {
+                    if let Some(t) = crate::container::item::rebase(&it.target, old, new) {
+                        let is_dir = std::path::Path::new(&t).is_dir();
+                        it.retarget(&t, is_dir);
+                        n += 1;
+                        if !owners.contains(&id) {
+                            owners.push(id);
+                        }
+                    }
+                }
+            }
+        }
+        for o in owners {
+            app.update(o, |_| {});
+        }
+        n
+    })
+    .unwrap_or(0)
+}
+
+/// Create a real folder `parent\name` and add it to a container. Never
+/// replaces an existing file or folder.
+pub fn create_folder_in(
+    id: ContainerId,
+    slot: Option<usize>,
+    parent: &str,
+    name: &str,
+) -> std::result::Result<std::path::PathBuf, crate::shell::fsref::CreateError> {
+    let path = crate::shell::fsref::create_folder(std::path::Path::new(parent), name)?;
+    tracing::info!("folder created by NEST: {path:?}");
+    add_paths(
+        id,
+        slot,
+        vec![crate::shell::dragdrop::DroppedItem {
+            target: path.display().to_string(),
+            is_dir: true,
+            name: None,
+        }],
+    );
+    Ok(path)
+}
+
 /// Move items to the end of another container.
 pub fn move_items_to(items: &[ItemId], dst: ContainerId) {
     with_app(|app| {
@@ -463,17 +581,6 @@ pub fn move_items_to(items: &[ItemId], dst: ContainerId) {
 impl App {
     fn hwnd_of(&self, id: ContainerId) -> Option<HWND> {
         self.views.get(&id).map(|v| v.hwnd)
-    }
-
-    fn item_path(&self, item: ItemId) -> Option<String> {
-        let owner = self.manager.owner_of(item)?;
-        Some(
-            self.manager
-                .get(owner)?
-                .item(item)?
-                .effective_path()
-                .to_string(),
-        )
     }
 
     /// Re-detect the desktop anchor and re-apply the Z-order.
@@ -690,6 +797,28 @@ impl App {
         }
     }
 
+    /// Bring every item up to date with the file system (see
+    /// `shell::fsref::check_item`). Cheap: one attribute query per item.
+    fn check_paths(&mut self) {
+        let ids: Vec<ContainerId> = self.manager.iter().map(|c| c.id).collect();
+        for id in ids {
+            let (mut repaint, mut save) = (false, false);
+            if let Some(c) = self.manager.get_mut(id) {
+                for it in c.items.iter_mut() {
+                    let (r, s) = crate::shell::fsref::check_item(it);
+                    repaint |= r;
+                    save |= s;
+                }
+            }
+            if save {
+                self.update(id, |_| {});
+            } else if repaint {
+                self.request_icons(id);
+                self.request_render(id);
+            }
+        }
+    }
+
     /// Ask the icon worker for every icon this container displays.
     fn request_icons(&mut self, id: ContainerId) {
         let (Some(c), Some(hwnd)) = (self.manager.get(id), self.hwnd_of(id)) else {
@@ -807,6 +936,9 @@ impl App {
         if loaded.source == Source::Main {
             crate::storage::session_backup(&self.data_dir);
         }
+        // Items renamed or moved while NEST was not running; identities of
+        // items saved by older versions (filled in, nothing else changes).
+        self.check_paths();
         // Write a good file right away after a first start, a recovery or a repair.
         if loaded.source != Source::Main || !repairs.is_empty() {
             self.save_now();
@@ -1015,7 +1147,11 @@ fn show_container_menu(id: ContainerId, slot: Option<usize>) {
             crate::shell::dialogs::CMD_ADD_FILES,
             "Ajouter des fichiers ou applications…",
         ),
-        MenuEntry::item(crate::shell::dialogs::CMD_ADD_FOLDER, "Ajouter un dossier…"),
+        MenuEntry::item(
+            crate::shell::dialogs::CMD_ADD_FOLDER,
+            "Ajouter un dossier existant…",
+        ),
+        MenuEntry::item(cmd::NEW_FOLDER, "Nouveau dossier…"),
         MenuEntry::separator(),
         MenuEntry::item(
             cmd::TOGGLE_MIN,
@@ -1053,6 +1189,7 @@ fn show_container_menu(id: ContainerId, slot: Option<usize>) {
                 add_paths(id, slot, paths);
             }
         }
+        cmd::NEW_FOLDER => crate::shell::item_menu::new_folder(id, slot),
         cmd::TOGGLE_MIN => toggle_minimized(id),
         cmd::TOGGLE_LOCK => update_container(id, |c| c.locked = !c.locked),
         cmd::FRONT => focus_container(id),
@@ -1111,7 +1248,10 @@ pub fn add_paths(
             })
             .map(|t| {
                 let item_id = app.manager.alloc_item_id();
-                crate::container::item::Item::new(item_id, t.target, t.is_dir, t.name)
+                let mut item =
+                    crate::container::item::Item::new(item_id, t.target, t.is_dir, t.name);
+                item.file_ref = crate::shell::fsref::file_ref(&item.target);
+                item
             })
             .collect();
         let n = items.len();
@@ -1287,6 +1427,9 @@ unsafe extern "system" fn main_wndproc(
             // Explorer may finish its own reordering (Win+D) slightly later:
             // one deferred pass, then the timer is killed. No polling.
             let _ = SetTimer(hwnd, TIMER_RESTACK, 250, None);
+            // The user may have renamed, moved or deleted an original in
+            // another window: check the paths once (one-shot timer).
+            let _ = SetTimer(hwnd, TIMER_PATHS, 200, None);
             LRESULT(0)
         }
         WM_APP_ICONS_READY => {
@@ -1305,6 +1448,11 @@ unsafe extern "system" fn main_wndproc(
                 // State busy: retry shortly.
                 let _ = SetTimer(hwnd, TIMER_SAVE, SAVE_DELAY_MS, None);
             }
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_PATHS => {
+            let _ = KillTimer(hwnd, TIMER_PATHS);
+            with_app(|app| app.check_paths());
             LRESULT(0)
         }
         WM_ENDSESSION => {

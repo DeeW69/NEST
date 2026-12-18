@@ -23,7 +23,9 @@ Pour chaque container :
 - GRID : colonnes, lignes, Auto Resize / Fixed Size, taille d'icônes, espacements,
   marges, affichage des noms ;
 - apparence : couleurs, opacité, bordure, rayon, ombre, affichage du titre ;
-- éléments : cible, type, nom, nom personnalisé et état Organisation ;
+- éléments : cible (chemin physique), type, nom, nom personnalisé, état Organisation
+  et identité du fichier (`file_ref` : numéro de série du volume et identifiant de
+  fichier NTFS / ReFS, pour retrouver un original renommé ou déplacé) ;
 - cases, cases vides comprises.
 
 Un container déployé temporairement par un glisser est enregistré minimisé.
@@ -50,6 +52,12 @@ Extrait :
 }
 ```
 
+### Compatibilité des anciennes configurations
+
+`file_ref` est facultatif : un fichier écrit par une version précédente se charge tel
+quel (même `version` de schéma). L'identité est ajoutée au démarrage pour chaque
+original présent ; rien d'autre ne change et aucun fichier n'est déplacé. L'état
+« introuvable » n'est jamais enregistré : il est recalculé à chaque vérification.
 ## Fiabilité
 
 - **Écriture atomique** :

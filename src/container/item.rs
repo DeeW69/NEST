@@ -43,6 +43,16 @@ fn extension(target: &str) -> Option<String> {
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
 }
 
+/// Identity of the original in the file system (NTFS / ReFS file ID and the
+/// volume serial number). Lets NEST find an item again after it was renamed
+/// or moved on the same volume outside NEST, without watching any folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileRef {
+    pub volume: u64,
+    /// 128-bit file ID, 32 hexadecimal digits.
+    pub id: String,
+}
+
 /// "Organisation" mode: a desktop shortcut physically moved into NEST's store.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Organized {
@@ -65,6 +75,12 @@ pub struct Item {
     pub custom_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub organized: Option<Organized>,
+    /// Absent in configurations written before 0.2.x: filled in lazily.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_ref: Option<FileRef>,
+    /// Runtime only: the original cannot be found (never saved).
+    #[serde(skip)]
+    pub missing: bool,
 }
 
 impl Item {
@@ -86,6 +102,8 @@ impl Item {
             name,
             custom_name: None,
             organized: None,
+            file_ref: None,
+            missing: false,
         }
     }
 
@@ -93,11 +111,58 @@ impl Item {
         self.custom_name.as_deref().unwrap_or(&self.name)
     }
 
+    /// The original is a file-system path NEST can track (not a virtual
+    /// shell item, not a shortcut stored by the Organisation mode).
+    pub fn is_tracked(&self) -> bool {
+        self.organized.is_none() && is_fs_path(&self.target)
+    }
+
+    /// Point the item at a new path. The shell name follows when the user
+    /// has not chosen a name of their own in NEST.
+    pub fn retarget(&mut self, path: &str, is_dir: bool) {
+        let follows = self.name == default_name(&self.target, self.kind);
+        self.target = path.to_string();
+        self.kind = ItemKind::classify(path, is_dir);
+        if follows {
+            self.name = default_name(path, self.kind);
+        }
+        self.missing = false;
+    }
+
     /// Path to open / extract the icon from (the stored copy when organised).
     pub fn effective_path(&self) -> &str {
         self.organized
             .as_ref()
             .map_or(self.target.as_str(), |o| o.stored_path.as_str())
+    }
+}
+
+/// Drive-letter or UNC path (as opposed to `::{GUID}` / `shell:` items).
+pub fn is_fs_path(path: &str) -> bool {
+    let p = path.as_bytes();
+    (p.len() >= 3 && p[0].is_ascii_alphabetic() && p[1] == b':' && (p[2] == b'\\' || p[2] == b'/'))
+        || path.starts_with("\\\\")
+}
+
+/// `target` moved from `old` to `new` (a rename of `old` itself or of one of
+/// its parent folders): the new path, or `None` when `target` is elsewhere.
+/// Case-insensitive, on whole path components.
+pub fn rebase(target: &str, old: &str, new: &str) -> Option<String> {
+    let old = old.trim_end_matches(['\\', '/']);
+    let new = new.trim_end_matches(['\\', '/']);
+    if target.len() < old.len() || !target.is_char_boundary(old.len()) {
+        return None;
+    }
+    let (head, tail) = target.split_at(old.len());
+    if !head.eq_ignore_ascii_case(old) && head.to_lowercase() != old.to_lowercase() {
+        return None;
+    }
+    if tail.is_empty() {
+        Some(new.to_string())
+    } else if tail.starts_with(['\\', '/']) {
+        Some(format!("{new}{tail}"))
+    } else {
+        None
     }
 }
 
@@ -160,6 +225,71 @@ mod tests {
             Item::new(1, "::{GUID}", false, Some("Ce PC".into())).name,
             "Ce PC"
         );
+    }
+
+    #[test]
+    fn rebase_whole_components_only() {
+        let t = r"C:\Users\u\Desktop\__JEUX";
+        assert_eq!(
+            rebase(
+                t,
+                r"C:\Users\u\Desktop\__JEUX",
+                r"C:\Users\u\Desktop\__Jeux2"
+            )
+            .as_deref(),
+            Some(r"C:\Users\u\Desktop\__Jeux2")
+        );
+        assert_eq!(
+            rebase(
+                r"C:\Users\u\Desktop\__JEUX\a.docx",
+                r"c:\users\u\desktop\__jeux",
+                r"D:\J"
+            )
+            .as_deref(),
+            Some(r"D:\J\a.docx")
+        );
+        assert_eq!(rebase(r"C:\Users\u\Desktop\__JEUX2", t, r"C:\X"), None);
+        assert_eq!(rebase(r"C:\Other", t, r"C:\X"), None);
+    }
+
+    #[test]
+    fn retarget_keeps_custom_names() {
+        let mut i = Item::new(1, r"C:\d\__JEUX", true, None);
+        i.missing = true;
+        i.retarget(r"C:\Docs\Sauvegarde\__JEUX", true);
+        assert_eq!(i.target, r"C:\Docs\Sauvegarde\__JEUX");
+        assert_eq!(i.name, "__JEUX");
+        assert!(!i.missing);
+        i.retarget(r"C:\Docs\Jeux vidéo", true);
+        assert_eq!(i.name, "Jeux vidéo");
+        i.custom_name = Some("🎮 Jeux".into());
+        i.name = "nom du shell".into();
+        i.retarget(r"C:\Docs\Autre", true);
+        assert_eq!(i.name, "nom du shell");
+        assert_eq!(i.display_name(), "🎮 Jeux");
+        assert_eq!(i.kind, ItemKind::Folder);
+    }
+
+    #[test]
+    fn old_configurations_load_without_file_ref() {
+        let json = r#"{"id":8,"target":"C:\\Users\\User\\Desktop\\__JEUX","kind":"folder","name":"__JEUX"}"#;
+        let i: Item = serde_json::from_str(json).unwrap();
+        assert_eq!(i.file_ref, None);
+        assert!(!i.missing);
+        let mut j = i.clone();
+        j.missing = true;
+        assert_eq!(
+            serde_json::to_string(&j).unwrap(),
+            json,
+            "runtime flag never saved"
+        );
+    }
+
+    #[test]
+    fn tracked_items() {
+        assert!(Item::new(1, r"C:\a\b.txt", false, None).is_tracked());
+        assert!(Item::new(1, r"\\srv\share\b", true, None).is_tracked());
+        assert!(!Item::new(1, "::{GUID}", false, None).is_tracked());
     }
 
     #[test]

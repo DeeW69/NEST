@@ -33,6 +33,11 @@ local, sans télémétrie, sans compte, sans droits administrateur.
 - Éléments : glisser-déposer OLE depuis le bureau ou l'Explorateur, ajout par boîte
   de dialogue, icônes natives, lancement, réorganisation et transfert entre
   containers, menu d'élément (emplacement, renommer, retirer, propriétés).
+- Chaque élément référence un vrai fichier ou dossier Windows : renommé ou déplacé
+  hors de NEST sur le même volume, il est retrouvé automatiquement ; sinon il est
+  signalé (pastille « ! ») et peut être rattaché à son nouvel emplacement. Copier le
+  chemin, créer un vrai dossier, renommer sur le disque, envoyer à la Corbeille
+  (distinct de « Retirer du container »).
 - Mode Organisation facultatif pour les raccourcis du bureau (confirmation
   explicite, restauration possible).
 - Personnalisation : titre avec emojis, couleurs, opacité, bordure, rayon, ombre,
@@ -89,14 +94,19 @@ démonstration sont créés ; ensuite la configuration enregistrée est restaur�
 | Ajouter des éléments | glisser depuis le bureau ou l'Explorateur, ou clic droit › Ajouter |
 | Lancer un élément | double-clic |
 | Réorganiser, transférer vers un autre container | glisser l'élément (Ctrl+clic : multi-sélection) |
-| Ouvrir l'emplacement, renommer, retirer, propriétés | clic droit sur l'élément |
+| Ouvrir l'emplacement, copier le chemin, renommer, retirer, propriétés | clic droit sur l'élément |
+| Rattacher un élément introuvable (pastille « ! ») | clic droit › Indiquer le nouvel emplacement… |
+| Renommer ou supprimer l'original sur le disque | clic droit › Renommer sur le disque… / Supprimer du disque… (Corbeille) |
+| Créer un vrai dossier et l'ajouter | clic droit sur le container › Nouveau dossier… |
 | Passer devant les autres containers | cliquer dessus |
 | Thème de l'interface (Système, Clair, Sombre) | paramètres d'un container, ou clic droit sur l'icône de notification |
 | Verrouiller, ordre, dupliquer, supprimer | clic droit sur le container |
 | Créer, tout afficher/masquer/minimiser/verrouiller, restaurer les raccourcis rangés, quitter | clic droit sur l'icône de notification |
 
-Un élément de container est une **référence** : le retirer, ou supprimer le container,
-ne touche jamais au fichier, au raccourci ou à l'application d'origine. Seul le mode
+Un élément de container est une **référence** vers un fichier ou dossier Windows réel,
+accessible par toutes les applications même quand NEST est arrêté. Le retirer, ou
+supprimer le container, ne touche jamais au fichier, au raccourci ou à l'application
+d'origine ; seules les actions « … sur le disque » le modifient, après confirmation. Seul le mode
 Organisation (raccourcis `.lnk` / `.url` du bureau, confirmation explicite à chaque
 fois) déplace un raccourci, et il peut toujours être remis sur le bureau
 ([docs/PERSISTENCE.md](docs/PERSISTENCE.md)).
@@ -141,6 +151,9 @@ listées dans `docs/VALIDATION-*.md` et ne sont pas automatisées.
   `docs/VALIDATION-UI.md`.
 - Menus sombres : API uxtheme non documentée (Windows 10 1903 et plus récent) ;
   apparence système sinon.
+- Un original déplacé vers un autre volume, ou copié puis supprimé, n'est pas suivi
+  automatiquement : il est signalé et se rattache en un clic.
+- Un container affiche ses éléments, pas le contenu des dossiers référencés.
 - Testé sur Windows 11 uniquement à ce jour.
 
 ## Contribuer et sécurité

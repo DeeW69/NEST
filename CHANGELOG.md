@@ -48,6 +48,16 @@ versionnement [SemVer](https://semver.org/lang/fr/).
   les réglages système ; menus natifs conservés sinon). Infobulles des boutons
   des containers au thème sombre via `SetWindowTheme`.
 
+- **Intégration au système de fichiers** : identité de chaque original (identifiant
+  de fichier NTFS / ReFS) pour le retrouver après un renommage ou un déplacement fait
+  hors de NEST sur le même volume, sans surveiller de dossier ni garder de handle.
+  Éléments introuvables signalés (icône estompée, pastille « ! ») ; « Indiquer le
+  nouvel emplacement… » rattache l'élément et propose les autres éléments
+  introuvables du même dossier. Nouvelles actions : « Copier le chemin », « Nouveau
+  dossier… » (vrai dossier, jamais par-dessus un existant), « Renommer sur le
+  disque… » (sans écrasement), « Supprimer du disque… » (Corbeille, distinct de
+  « Retirer du container »). Anciennes configurations chargées sans migration
+  destructive. Voir `docs/ARCHITECTURE.md` (D15) et `docs/VALIDATION-FS.md`.
 ### Modifié
 - Toutes les `MessageBox` Windows et l'ancienne invite de saisie sont remplacées
   par les boîtes de dialogue NEST.
@@ -70,6 +80,8 @@ versionnement [SemVer](https://semver.org/lang/fr/).
   complété (objectifs, architecture, prérequis, tests, limitations).
 
 ### Corrigé
+- Un dossier déplacé hors de NEST restait affiché comme valide ; l'ouvrir ou
+  l'enregistrer depuis une autre application échouait sans explication.
 - Boutons ⚙ et minimiser sans effet au clic réel : le hit-test des boutons relisait
   l'état de l'application alors qu'il était déjà emprunté et retombait sur « zone de
   grille ». Le survol des boutons et le double-clic sur le titre d'un container

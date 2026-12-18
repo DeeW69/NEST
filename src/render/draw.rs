@@ -353,6 +353,21 @@ fn draw_body(p: &Painter, cache: &mut BitmapCache, scene: &Scene, geo: &Geometry
             .ok();
     let label_h = m.scale_f(32.0);
     let cell_radius = m.scale_f(6.0);
+    // Badge of an item whose original cannot be found (path no longer valid).
+    let badge_d = (l.icon_px as f32 * 0.42).max(m.scale_f(12.0));
+    let badge_fmt = c
+        .items
+        .iter()
+        .any(|i| i.missing)
+        .then(|| {
+            p.g.text_format(
+                "Segoe UI",
+                badge_d * 0.72,
+                windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_BOLD,
+            )
+            .ok()
+        })
+        .flatten();
     for idx in 0..cells {
         let (cx, cy) = l.cell_origin(idx);
         let x = (vp.left + cx) as f32;
@@ -404,10 +419,29 @@ fn draw_body(p: &Painter, cache: &mut BitmapCache, scene: &Scene, geo: &Geometry
         };
         let size = l.icon_px.max(1) as u32;
         let bmp = cache.get(item.effective_path(), size, || (scene.icon)(item, size));
-        let opacity = if faded { 0.35 } else { 1.0 };
+        let opacity = if faded || item.missing { 0.35 } else { 1.0 };
         match bmp {
             Some(b) => p.bitmap(&b, icon_rect, opacity),
             None => draw_fallback_icon(p, icon_rect, item.kind, text, opacity),
+        }
+        if item.missing {
+            let badge = D2D_RECT_F {
+                left: icon_rect.right - badge_d * 0.8,
+                top: icon_rect.bottom - badge_d * 0.8,
+                right: icon_rect.right + badge_d * 0.2,
+                bottom: icon_rect.bottom + badge_d * 0.2,
+            };
+            p.fill_rounded(badge, badge_d / 2.0, color(DENY, 1.0));
+            if let Some(fmt) = &badge_fmt {
+                p.text(
+                    "!",
+                    fmt,
+                    badge,
+                    color(Rgb(0xFF, 0xFF, 0xFF), 1.0),
+                    true,
+                    false,
+                );
+            }
         }
         if c.grid.show_labels {
             if let Some(fmt) = &label_fmt {

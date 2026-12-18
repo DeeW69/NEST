@@ -3,6 +3,7 @@
 
 pub mod dialogs;
 pub mod dragdrop;
+pub mod fsref;
 pub mod icons;
 pub mod item_menu;
 pub mod launch;
