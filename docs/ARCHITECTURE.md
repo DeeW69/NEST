@@ -35,7 +35,8 @@ src/
 │   ├── launch.rs           ShellExecuteExW, emplacement, propriétés
 │   ├── item_menu.rs        menu contextuel d'un élément
 │   ├── dialogs.rs          IFileOpenDialog (ajout)
-│   └── organize.rs         mode Organisation (journal, déplacement, restauration)
+│   ├── desktop_filter.rs   liste publiée des éléments du bureau rangés dans un container
+│   └── organize.rs         ancien mode Organisation (restauration seulement)
 ├── desktop/
 │   ├── integration.rs      ancrage Z-order au bureau, mode compatibilité
 │   └── monitors.rs         écrans, repositionnement des containers inaccessibles
@@ -253,3 +254,51 @@ conséquence d'une autre action :
 
 Aucune dépendance à Explorer.exe : seules des API de `kernel32` et `shell32` sont
 utilisées, ainsi que la boîte de dialogue de fichiers standard.
+
+## D16 — Container = organisation visuelle, jamais un emplacement de stockage
+
+**Constat.** « Les éléments d'un container ne sont plus visibles dans `Desktop` depuis
+le gestionnaire de fichiers. » Audit (18/12/2026) :
+
+- le dossier `Desktop` ne contient plus que `__PROJETS`, **qui est lui-même dans un
+  container** (Coding) et reste visible : l'appartenance à un container ne cache rien ;
+- les 29 autres éléments ont été déplacés physiquement vers
+  `Documents\Sauvegarde-Du-Bureau` le 18/12 vers 08:53 (dossier créé à 08:52:57, glisser
+  de 30 éléments depuis un gestionnaire de fichiers dans le journal de NEST). Ni NEST
+  (aucun code de déplacement de dossier, pas de journal Organisation, pas de dossier
+  `shortcuts\`) ni les binaires WinRust ne contiennent ce nom de dossier ;
+- aucun attribut Hidden / System sur ces éléments (seuls les `desktop.ini`) ;
+- le bureau est dessiné par **WinRust** (`rs-shell` + `rust-explorer --desktop`,
+  projet tiers open source, github.com/Lemxy/WinRust), qui affiche le contenu réel de
+  `Desktop` ; il n'a qu'un réglage global « Masquer les icônes du bureau », pas de
+  filtre par élément, et ne connaît pas NEST.
+
+**Principe.** Un container est un regroupement logique et visuel. Y ajouter, en
+retirer ou déplacer un élément entre containers ne modifie que `containers.json` :
+jamais l'emplacement, les attributs, les permissions ni l'existence du fichier.
+
+**Conséquences dans NEST.**
+
+- « Ranger dans NEST (retirer du bureau)… » n'est plus proposé : il déplaçait le
+  raccourci vers `%LOCALAPPDATA%\NEST\shortcuts\`, ce qui lie l'appartenance à un
+  emplacement physique. Les raccourcis rangés par une version précédente restent
+  restaurables (menu, zone de notification, réparation au démarrage).
+- Masquer une icône libre du bureau est l'affaire **du programme qui dessine le
+  bureau**, pas du système de fichiers. NEST publie pour lui
+  `%LOCALAPPDATA%\NEST\desktop-filter.txt` : les chemins des éléments situés
+  directement dans le bureau de l'utilisateur ou le bureau public et affichés dans un
+  container (format décrit dans `src/shell/desktop_filter.rs` ; `# pid=` permet
+  d'ignorer une liste laissée par un NEST arrêté brutalement ; liste vidée quand NEST
+  quitte). Le fichier n'est réécrit que s'il change (écriture atomique).
+- Ce filtre ne doit s'appliquer qu'au rendu des icônes du bureau, jamais à une
+  liste de dossier, une boîte Ouvrir / Enregistrer ou une énumération de `Desktop`.
+
+**Options rejetées.** Attributs Hidden / System (interdits, et visibles partout
+ailleurs) ; déplacer les fichiers (contraire au principe) ; écrire dans la
+configuration de WinRust (`desktop-icons.txt`, format privé d'un autre programme) ;
+redessiner tout le bureau dans NEST (doublon d'un composant existant, hors périmètre).
+
+**Limite actuelle.** Tant que le bureau WinRust ne lit pas `desktop-filter.txt`, un
+élément du bureau rangé dans un container apparaît aussi comme icône libre. La
+modification relève de WinRust (lecture du fichier, filtrage au seul rendu du
+bureau, rechargement quand le fichier change).

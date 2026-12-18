@@ -38,8 +38,10 @@ local, sans télémétrie, sans compte, sans droits administrateur.
   signalé (pastille « ! ») et peut être rattaché à son nouvel emplacement. Copier le
   chemin, créer un vrai dossier, renommer sur le disque, envoyer à la Corbeille
   (distinct de « Retirer du container »).
-- Mode Organisation facultatif pour les raccourcis du bureau (confirmation
-  explicite, restauration possible).
+- Un container est une organisation visuelle : ajouter, retirer ou déplacer un
+  élément ne touche jamais au disque. NEST publie la liste des éléments du bureau
+  rangés dans un container (`desktop-filter.txt`) pour le programme qui dessine les
+  icônes du bureau.
 - Personnalisation : titre avec emojis, couleurs, opacité, bordure, rayon, ombre,
   disposition.
 - Interface : thème Système / Clair / Sombre (contraste élevé prioritaire), design
@@ -106,14 +108,18 @@ démonstration sont créés ; ensuite la configuration enregistrée est restaur�
 Un élément de container est une **référence** vers un fichier ou dossier Windows réel,
 accessible par toutes les applications même quand NEST est arrêté. Le retirer, ou
 supprimer le container, ne touche jamais au fichier, au raccourci ou à l'application
-d'origine ; seules les actions « … sur le disque » le modifient, après confirmation. Seul le mode
-Organisation (raccourcis `.lnk` / `.url` du bureau, confirmation explicite à chaque
-fois) déplace un raccourci, et il peut toujours être remis sur le bureau
-([docs/PERSISTENCE.md](docs/PERSISTENCE.md)).
+d'origine ; seules les actions « … sur le disque » le modifient, après confirmation.
+L'ancien mode Organisation n'est plus proposé ; les raccourcis qu'il avait rangés
+peuvent toujours être remis sur le bureau ([docs/PERSISTENCE.md](docs/PERSISTENCE.md)).
+
+Masquer l'icône libre d'un élément rangé dans un container revient au programme qui
+dessine le bureau : NEST ne cache ni ne déplace aucun fichier. Le bureau WinRust ne lit
+pas encore `desktop-filter.txt`, donc un tel élément y reste aussi visible comme icône
+libre (voir [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), D16).
 
 ## Données
 
-`%LOCALAPPDATA%\NEST\` : `containers.json` (+ `.bak`, `backups\`), `shortcuts\` et
+`%LOCALAPPDATA%\NEST\` : `containers.json` (+ `.bak`, `backups\`), `desktop-filter.txt`, `shortcuts\` et
 `organize-journal.log` (mode Organisation), `logs\nest.log`.
 
 ## Tests

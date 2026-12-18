@@ -58,7 +58,14 @@ versionnement [SemVer](https://semver.org/lang/fr/).
   disque… » (sans écrasement), « Supprimer du disque… » (Corbeille, distinct de
   « Retirer du container »). Anciennes configurations chargées sans migration
   destructive. Voir `docs/ARCHITECTURE.md` (D15) et `docs/VALIDATION-FS.md`.
+- **Filtre du bureau** : `%LOCALAPPDATA%\NEST\desktop-filter.txt` liste les éléments
+  du bureau (utilisateur et public) affichés dans un container, pour que le programme
+  qui dessine le bureau les retire des icônes libres. Écrit seulement s'il change,
+  vidé quand NEST quitte, avec le PID de NEST. Voir `docs/ARCHITECTURE.md` (D16) et
+  `docs/VALIDATION-DESKTOP.md`.
 ### Modifié
+- « Ranger dans NEST (retirer du bureau)… » n'est plus proposé : un container ne
+  déplace jamais de fichier (D16). Les raccourcis déjà rangés restent restaurables.
 - Toutes les `MessageBox` Windows et l'ancienne invite de saisie sont remplacées
   par les boîtes de dialogue NEST.
 - L'ancien panneau à contrôles natifs est remplacé par la nouvelle fenêtre.

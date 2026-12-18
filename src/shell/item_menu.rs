@@ -21,7 +21,6 @@ const RENAME: u32 = 402;
 const REMOVE: u32 = 403;
 const RESTORE: u32 = 404;
 const PROPERTIES: u32 = 405;
-const ORGANIZE: u32 = 406;
 const COPY_PATH: u32 = 407;
 const RELINK: u32 = 408;
 const RENAME_DISK: u32 = 409;
@@ -100,13 +99,10 @@ pub fn show(id: ContainerId, item: ItemId) {
             },
         ),
     ]);
+    // Container membership never moves a file (D16): "Ranger dans NEST" is no
+    // longer offered; shortcuts stored by older versions can still go back.
     if first.organized.is_some() && !multi {
         entries.push(MenuEntry::item(RESTORE, "Restaurer sur le bureau"));
-    } else if !multi && app::can_organize(item) {
-        entries.push(MenuEntry::item(
-            ORGANIZE,
-            "Ranger dans NEST (retirer du bureau)…",
-        ));
     }
     if !first.missing {
         entries.push(MenuEntry::separator());
@@ -171,29 +167,6 @@ pub fn show(id: ContainerId, item: ItemId) {
                 &format!("Le raccourci n'a pas pu être remis sur le bureau :\n{e}"),
             ),
         },
-        ORGANIZE => {
-            let text = format!(
-                "Le fichier raccourci sera DÉPLACÉ du bureau vers le dossier de NEST :\n{}\n\n\
-                 • il disparaît du bureau et reste disponible dans ce container ;\n\
-                 • l'application ou le fichier ciblé n'est pas touché ;\n\
-                 • l'opération est enregistrée dans un journal ;\n\
-                 • « Restaurer sur le bureau », retirer l'élément ou supprimer le container le remettent sur le bureau.",
-                super::organize::store_dir().display()
-            );
-            if crate::ui::dialog::confirm(
-                None,
-                &format!("Ranger « {} » dans NEST ?", first.display_name()),
-                &text,
-                "Ranger",
-            ) {
-                if let Err(e) = app::organize_item(item) {
-                    app::error(
-                        "Rangement impossible",
-                        &format!("Le raccourci n'a pas été rangé :\n{e}"),
-                    );
-                }
-            }
-        }
         PROPERTIES => {
             super::launch::properties(first.effective_path());
         }

@@ -939,6 +939,7 @@ impl App {
         // Items renamed or moved while NEST was not running; identities of
         // items saved by older versions (filled in, nothing else changes).
         self.check_paths();
+        self.publish_desktop_filter(false);
         // Write a good file right away after a first start, a recovery or a repair.
         if loaded.source != Source::Main || !repairs.is_empty() {
             self.save_now();
@@ -957,6 +958,7 @@ impl App {
             theme: crate::render::theme::mode(),
         };
         let json = crate::storage::to_json(&self.persisted_containers(), preferences);
+        self.publish_desktop_filter(false);
         match crate::storage::save_atomic(&self.data_dir, &json) {
             Ok(()) => {
                 if !self.persist_ok {
@@ -992,8 +994,27 @@ impl App {
         }
     }
 
+    /// Publish the desktop filter (see `shell::desktop_filter`); `empty` when
+    /// NEST quits, so no desktop icon stays left out without NEST showing it.
+    fn publish_desktop_filter(&self, empty: bool) {
+        use crate::shell::desktop_filter as df;
+        let desktops = df::desktop_dirs();
+        let items = self
+            .manager
+            .iter()
+            .flat_map(|c| c.items.iter())
+            .filter(|_| !empty);
+        let text = df::build(items, &desktops, std::process::id());
+        match df::publish(&df::path(), &text) {
+            Ok(true) => tracing::debug!("desktop filter published"),
+            Ok(false) => {}
+            Err(e) => tracing::warn!("publishing the desktop filter failed: {e}"),
+        }
+    }
+
     fn shutdown(&mut self) {
         self.save_now();
+        self.publish_desktop_filter(true);
         self.tray.remove();
         unsafe {
             if !self.hook.is_invalid() {

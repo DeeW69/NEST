@@ -10,6 +10,7 @@
 | `containers.corrupt-<horodatage>.json` | Fichier illisible mis de côté, jamais écrasé                          |
 | `shortcuts\`                         | Raccourcis rangés en mode Organisation                                  |
 | `organize-journal.log`               | Journal des déplacements de raccourcis (une ligne JSON par étape)       |
+| `desktop-filter.txt`                 | Éléments du bureau affichés dans un container, pour le programme qui dessine le bureau (D16) |
 | `logs\nest.log`                      | Journal de l'application                                                |
 
 ## Ce qui est enregistré
@@ -80,7 +81,11 @@ original présent ; rien d'autre ne change et aucun fichier n'est déplacé. L'�
 
 Le mode **Référence** reste le mode par défaut : NEST ne touche à aucun fichier.
 
-Le mode **Organisation** est proposé par élément (« Ranger dans NEST (retirer du
+> **Depuis D16, ce mode n'est plus proposé** : l'appartenance à un container ne doit
+> jamais déplacer un fichier. Les raccourcis déjà rangés restent restaurables comme
+> décrit ci-dessous.
+
+Le mode **Organisation** était proposé par élément (« Ranger dans NEST (retirer du
 bureau)… »), uniquement si toutes ces conditions sont réunies :
 
 - l'élément est un raccourci `.lnk` ou `.url` ;

@@ -226,6 +226,13 @@ pub fn execute(line: &str) -> String {
             }
             None => Err("usage: launch <item>".into()),
         },
+        "desktop-filter" => {
+            // desktop-filter: the published list (paths only).
+            let file = crate::shell::desktop_filter::path();
+            Ok(std::fs::read_to_string(&file)
+                .map(|t| crate::shell::desktop_filter::parse(&t).join("\n"))
+                .unwrap_or_else(|e| format!("absent: {e}")))
+        }
         "check-paths" => {
             super::check_paths();
             Ok(with_app(list).unwrap_or_default())
