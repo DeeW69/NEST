@@ -8,7 +8,7 @@ versionnement [SemVer](https://semver.org/lang/fr/).
 ### Ajouté
 - **Design system** (`render/design/`) : tokens, palettes, typographie, échelle DPI,
   `Painter` partagé et composants (bouton, interrupteur, curseur, champ, sélecteur de
-  couleur, navigation, segmenté, infobulle). Voir `docs/DESIGN_SYSTEM.md`.
+  couleur, navigation, segmenté). Voir `docs/DESIGN_SYSTEM.md`.
 - **Adaptive Theme Engine** : modes Système (défaut, lecture seule de
   `AppsUseLightTheme`), Clair, Sombre ; contraste élevé prioritaire ; détection par
   `WM_SETTINGCHANGE` / `WM_SYSCOLORCHANGE` sans scrutation ; préférence enregistrée ;
@@ -54,6 +54,13 @@ versionnement [SemVer](https://semver.org/lang/fr/).
 - L'ancien panneau à contrôles natifs est remplacé par la nouvelle fenêtre.
 - Le libellé « Système » du sélecteur de thème n'est plus serré (taille réduite
   automatiquement quand un libellé ne tient pas).
+
+### Qualité
+- Code mort du design system retiré (composant d'infobulle dessinée, variante de
+  bouton et utilitaires inutilisés) ; les infobulles restent natives.
+- Commande de test `panel-shot-dpi` (rendu hors écran des paramètres à 96 – 192 DPI)
+  et script `tests\measure.ps1` (démarrage, CPU au repos, mémoire, handles, GDI/USER,
+  boucle de fuites). Résultats dans `docs/VALIDATION-UI.md`.
 
 ### Corrigé
 - Boutons ⚙ et minimiser sans effet au clic réel : le hit-test des boutons relisait

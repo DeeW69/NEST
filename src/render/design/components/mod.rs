@@ -12,7 +12,6 @@ pub mod segmented;
 pub mod slider;
 pub mod text_input;
 pub mod toggle;
-pub mod tooltip;
 
 use super::metrics::RectF;
 use super::painter::{rf, Painter};

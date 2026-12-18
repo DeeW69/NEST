@@ -98,26 +98,25 @@ impl RectF {
         Self { top, ..*self }
     }
 
-    pub fn with_bottom(&self, bottom: f32) -> Self {
-        Self { bottom, ..*self }
-    }
-
-    /// Centre a `w`×`h` box vertically at the left of `self`.
-    pub fn left_box(&self, w: f32, h: f32) -> Self {
-        let top = self.top + (self.height() - h) / 2.0;
-        Self::new(self.left, top, self.left + w, top + h)
-    }
-
     /// Centre a `w`×`h` box vertically at the right of `self`.
     pub fn right_box(&self, w: f32, h: f32) -> Self {
         let top = self.top + (self.height() - h) / 2.0;
         Self::new(self.right - w, top, self.right, top + h)
     }
 
+    /// Centre a `w`×`h` box vertically at the left of `self`.
+    #[cfg(test)]
+    pub fn left_box(&self, w: f32, h: f32) -> Self {
+        let top = self.top + (self.height() - h) / 2.0;
+        Self::new(self.left, top, self.left + w, top + h)
+    }
+
+    #[cfg(test)]
     pub fn intersects(&self, o: &RectF) -> bool {
         self.left < o.right && o.left < self.right && self.top < o.bottom && o.top < self.bottom
     }
 
+    #[cfg(test)]
     pub fn contains_rect(&self, o: &RectF) -> bool {
         o.left >= self.left - 0.01
             && o.top >= self.top - 0.01

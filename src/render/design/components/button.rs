@@ -13,8 +13,6 @@ pub enum ButtonKind {
     Primary,
     /// Neutral fill with a border.
     Secondary,
-    /// No fill until hovered.
-    Subtle,
     /// Destructive or reset action.
     Danger,
 }
@@ -49,16 +47,6 @@ pub fn draw(p: &Painter, t: &Theme, r: RectF, label: &str, kind: ButtonKind, st:
                 pal.text
             };
             (Some(fill), text, Some(pal.border))
-        }
-        ButtonKind::Subtle => {
-            let fill = if active && st.pressed {
-                Some(pal.pressed())
-            } else if active && st.hover {
-                Some(pal.hover)
-            } else {
-                None
-            };
-            (fill, pal.text, None)
         }
     };
     if let Some(fill) = fill {

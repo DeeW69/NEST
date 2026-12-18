@@ -40,11 +40,6 @@ impl Palette {
     pub fn accent_pressed(&self) -> Rgb {
         self.accent.mix(self.text, 0.24)
     }
-
-    /// Disabled foreground.
-    pub fn disabled(&self) -> Rgb {
-        self.text_secondary.mix(self.surface, 0.45)
-    }
 }
 
 #[cfg(test)]

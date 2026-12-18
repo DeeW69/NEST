@@ -1241,6 +1241,21 @@ pub fn translate(msg: &MSG) -> bool {
 fn paint(hwnd: HWND, hdc: HDC) {
     let (w, h) = client_size(hwnd);
     let s = scale_of(hwnd);
+    let drawn = draw_panel(hwnd, w, h, s, |surface| surface.blit(hdc, w, h));
+    if drawn.is_none() {
+        tracing::debug!("settings paint skipped");
+    }
+}
+
+/// Draw the panel into its surface at `w`×`h` and scale `s`, then hand the
+/// surface to `done` (blit on screen, or read back for a test capture).
+fn draw_panel<R>(
+    hwnd: HWND,
+    w: i32,
+    h: i32,
+    s: Scale,
+    done: impl FnOnce(&mut Surface) -> R,
+) -> Option<R> {
     let t = theme::current();
     let active = unsafe { GetForegroundWindow() } == hwnd;
     let has_focus = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() } == hwnd;
@@ -1277,10 +1292,12 @@ fn paint(hwnd: HWND, hdc: HDC) {
                 render::draw(&painter, &t, &view);
             })
         });
-        if let Some(Ok(())) = drawn {
-            surface.blit(hdc, w, h);
+        match drawn {
+            Some(Ok(())) => Some(done(surface)),
+            _ => None,
         }
-    });
+    })
+    .flatten()
 }
 
 fn edit_brush(hwnd: HWND, edit: HWND) -> Option<(HBRUSH, Rgb, Rgb)> {
@@ -1684,6 +1701,23 @@ pub fn automation(cmd: &str, args: &[&str], rest: &str) -> std::result::Result<S
         "panel-shot" => {
             let path = rest.split_once(' ').map(|x| x.1).unwrap_or_default();
             shot(hwnd, path)
+        }
+        "panel-shot-dpi" => {
+            // Off-screen rendering at another DPI: the window size is scaled
+            // from its current one. Native fields are not part of it.
+            let dpi: u32 = args.get(1).and_then(|s| s.parse().ok()).ok_or("dpi")?;
+            let path = rest.splitn(3, ' ').nth(2).unwrap_or_default().trim();
+            let cur = scale_of(hwnd);
+            let (cw, ch) = client_size(hwnd);
+            let k = dpi as f32 / cur.factor() / 96.0;
+            let (w, h) = ((cw as f32 * k).round() as i32, (ch as f32 * k).round() as i32);
+            let pixels = draw_panel(hwnd, w, h, Scale::new(dpi), |s| s.pixels().to_vec())
+                .ok_or("no graphics")?;
+            crate::app::automation::write_bmp(path, w, h, &pixels)?;
+            unsafe {
+                let _ = InvalidateRect(hwnd, None, false);
+            }
+            Ok(format!("panel {w}x{h} @{dpi} -> {path}"))
         }
         "panel-title" => {
             let text = rest.split_once(' ').map(|x| x.1).unwrap_or_default();

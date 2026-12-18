@@ -67,11 +67,5 @@ pub const PICKER_FOOTER: f32 = 30.0;
 pub const SHADOW_MARGIN: f32 = 10.0;
 pub const SHADOW_ALPHA: f32 = 0.16;
 
-/// Tooltip.
-pub const TOOLTIP_PAD_X: f32 = 8.0;
-pub const TOOLTIP_PAD_Y: f32 = 5.0;
-pub const TOOLTIP_MAX_W: f32 = 320.0;
-pub const TOOLTIP_DELAY_MS: u32 = 500;
-
 /// Alpha of a disabled control.
 pub const DISABLED_ALPHA: f32 = 0.45;

@@ -18,7 +18,7 @@ src/render/
 │   ├── metrics.rs       Scale (DPI) et RectF (rectangles en pixels physiques)
 │   ├── painter.rs       primitives Direct2D/DirectWrite partagées
 │   └── components/      button, toggle, slider, text_input, color_picker,
-│                        navigation, segmented, tooltip
+│                        navigation, segmented
 └── theme/
     ├── dark.rs, light.rs  palettes
     └── mod.rs             Theme (type + palette)
@@ -58,14 +58,13 @@ la souris, pas clavier, HSV ↔ RGB, cases de palette, segments) sont purs et te
 
 | Composant | Rôle |
 |---|---|
-| `button` | Primary (accent), Secondary, Subtle, Danger ; bouton de barre de titre |
+| `button` | Primary (accent), Secondary, Danger ; bouton de barre de titre |
 | `toggle` | interrupteur, remplace les cases à cocher |
 | `slider` | curseur horizontal, valeur au pointeur, pas clavier (flèches, Pg↑/Pg↓, Début/Fin) |
 | `text_input` | cadre d'un champ ; le texte reste un contrôle EDIT natif (IME, Win + ., presse-papiers, lecteurs d'écran) |
 | `color_picker` | carré saturation/valeur, barre de teinte, pastilles, palette prédéfinie |
 | `navigation` | élément de navigation latérale avec indicateur d'accent |
 | `segmented` | 2 à 4 options exclusives |
-| `tooltip` | bulle mesurée |
 
 Le focus clavier est signalé par un anneau de 2 px (couleur du texte) à 2 px du
 contrôle.
