@@ -330,6 +330,10 @@ pub fn execute(line: &str) -> String {
         }
         c if c.starts_with("picker") => crate::ui::picker::automation(c, &args, rest),
         c if c.starts_with("panel") => crate::ui::settings::automation(c, &args, rest),
+        c if c.starts_with("dialog") => crate::ui::dialog::automation(c, &args, rest),
+        "menu-open" | "menu-shot" | "menu-close" | "native-theme" => {
+            crate::ui::native_theme::automation(cmd, &args, rest)
+        }
         "default-grid" => Ok(format!("{:?}", GridConfig::default())),
         "quit" => {
             // SendMessage: a pointer parameter below WM_USER cannot be posted.

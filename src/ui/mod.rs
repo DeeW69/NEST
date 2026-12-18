@@ -4,8 +4,8 @@
 //! open (text input, Win + . emoji panel, shortcuts), then give it back.
 
 pub mod dialog;
+pub mod native_theme;
 pub mod picker;
-pub mod prompt;
 pub mod settings;
 pub mod uia;
 
@@ -34,7 +34,7 @@ pub fn register_classes(instance: HINSTANCE, big: HICON, small: HICON) -> Result
     }
     settings::register_class(instance, big, small)?;
     picker::register_class(instance, small)?;
-    prompt::register_class(instance, small)?;
+    dialog::register_class(instance, small)?;
     Ok(())
 }
 
@@ -42,7 +42,9 @@ pub fn register_classes(instance: HINSTANCE, big: HICON, small: HICON) -> Result
 /// redraw every open NEST window in place, without recreating it.
 pub fn on_theme_changed() {
     let theme = crate::render::theme::current();
-    let redrawn = picker::on_theme_changed() + settings::on_theme_changed();
+    native_theme::apply_all();
+    let redrawn =
+        picker::on_theme_changed() + settings::on_theme_changed() + dialog::on_theme_changed();
     tracing::info!(
         "theme applied: {:?} ({redrawn} window(s) redrawn)",
         theme.kind
@@ -52,11 +54,6 @@ pub fn on_theme_changed() {
 /// Keyboard navigation (Tab, Enter, Esc) for the settings panels.
 pub fn translate_dialog_message(msg: &MSG) -> bool {
     settings::translate(msg)
-}
-
-/// "Segoe UI" 9 pt at the given DPI. Caller deletes it.
-pub fn ui_font(dpi: u32) -> HFONT {
-    ui_font_pt(dpi, 9)
 }
 
 /// "Segoe UI" at pt points for the given DPI. Caller deletes it.

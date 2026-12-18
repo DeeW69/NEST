@@ -365,7 +365,9 @@ pub fn on_theme_changed() -> usize {
 
 // --- window frame -----------------------------------------------------------
 
-fn apply_dwm(hwnd: HWND) {
+/// Rounded corners, dark/light frame, border colour and DWM shadow of a
+/// borderless NEST window (settings, dialogs).
+pub(crate) fn apply_dwm(hwnd: HWND) {
     let t = theme::current();
     unsafe {
         let corner = DWMWCP_ROUND;
@@ -1832,7 +1834,7 @@ fn window_rect(hwnd: HWND) -> RECT {
 }
 
 /// Capture the window with PrintWindow (works even when covered).
-fn shot(hwnd: HWND, path: &str) -> std::result::Result<String, String> {
+pub(crate) fn shot(hwnd: HWND, path: &str) -> std::result::Result<String, String> {
     use windows::Win32::Graphics::Gdi::{
         CreateCompatibleDC, CreateDIBSection, DeleteDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
         DIB_RGB_COLORS,

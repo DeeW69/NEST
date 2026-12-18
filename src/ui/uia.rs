@@ -63,6 +63,8 @@ pub enum Kind {
     Choice { selected: bool },
     /// Value pattern (editable text value).
     Value(String),
+    /// Static text (no pattern).
+    Text,
 }
 
 /// One drawn control.

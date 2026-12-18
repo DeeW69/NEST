@@ -23,10 +23,9 @@ use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
     DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, KillTimer,
-    MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
-    SetForegroundWindow, SetTimer, ShowWindow, TrackPopupMenu, TranslateMessage,
-    EVENT_SYSTEM_FOREGROUND, HICON, HMENU, IDYES, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
-    MB_YESNO, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, PBT_APMRESUMEAUTOMATIC,
+    PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow,
+    SetTimer, ShowWindow, TrackPopupMenu, TranslateMessage, EVENT_SYSTEM_FOREGROUND, HICON, HMENU,
+    MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, PBT_APMRESUMEAUTOMATIC,
     PBT_APMRESUMESUSPEND, SM_CXICON, SM_CXSMICON, SW_HIDE, SW_SHOWNOACTIVATE, TPM_RETURNCMD,
     TPM_RIGHTBUTTON, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CONTEXTMENU,
     WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_LBUTTONDBLCLK, WM_NULL,
@@ -130,6 +129,11 @@ pub(crate) fn automation_enabled() -> bool {
 
 pub fn main_hwnd() -> HWND {
     HWND(MAIN_HWND.with(Cell::get) as *mut _)
+}
+
+/// Tooltip controls of the open container windows.
+pub(crate) fn tooltips() -> Vec<HWND> {
+    with_app(|app| app.views.values().map(|v| v.tooltip).collect()).unwrap_or_default()
 }
 
 pub fn instance() -> HINSTANCE {
@@ -526,6 +530,10 @@ impl App {
         match cwin::create(self.instance, id, rect) {
             Ok(hwnd) => {
                 let tooltip = cwin::create_tooltip(self.instance, hwnd);
+                crate::ui::native_theme::apply_tooltip(
+                    tooltip,
+                    crate::render::theme::current().kind,
+                );
                 self.views.insert(id, View::new(hwnd, tooltip));
                 crate::shell::dragdrop::register(hwnd, id);
                 // First frame through the message loop: the one-time Direct2D
@@ -752,6 +760,7 @@ impl App {
         use crate::storage::Source;
         let loaded = crate::storage::load(&self.data_dir);
         crate::render::theme::set_mode(loaded.preferences.theme);
+        crate::ui::native_theme::apply_menus(crate::render::theme::current().kind);
         let mut containers = loaded.containers;
         let desktop = crate::shell::organize::desktop_dir();
         let repairs = crate::shell::organize::reconcile(
@@ -981,27 +990,19 @@ pub(crate) fn track_menu(entries: &[MenuEntry]) -> Option<u32> {
     }
 }
 
-fn message_box(
-    text: &str,
-    title: &str,
-    style: windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_STYLE,
-) -> windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_RESULT {
-    let t: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
-    let c: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
-    unsafe { MessageBoxW(main_hwnd(), PCWSTR(t.as_ptr()), PCWSTR(c.as_ptr()), style) }
-}
-
 /// Write the configuration now (settings panel "Terminé").
 pub fn save_now() {
     let _ = with_app(|a| a.save_now());
 }
 
-pub(crate) fn confirm(text: &str) -> bool {
-    message_box(text, "NEST", MB_YESNO | MB_ICONWARNING) == IDYES
+/// Themed information box (see [crate::ui::dialog]).
+pub(crate) fn inform(title: &str, text: &str) {
+    crate::ui::dialog::inform(None, title, text);
 }
 
-pub(crate) fn inform(text: &str) {
-    message_box(text, "NEST", MB_OK | MB_ICONINFORMATION);
+/// Themed error box (see [crate::ui::dialog]).
+pub(crate) fn error(title: &str, text: &str) {
+    crate::ui::dialog::error(None, title, text);
 }
 
 fn show_container_menu(id: ContainerId, slot: Option<usize>) {
@@ -1067,7 +1068,12 @@ fn show_container_menu(id: ContainerId, slot: Option<usize>) {
             with_app(|app| app.duplicate(id));
         }
         cmd::DELETE
-            if confirm("Supprimer ce container ?\n\nSeul le container est supprimé : aucun fichier, raccourci ou application n'est touché. Les raccourcis rangés par NEST retournent sur le bureau.") => {
+            if crate::ui::dialog::confirm_danger(
+                None,
+                "Supprimer ce container ?",
+                "Seul le container est supprimé : aucun fichier, raccourci ou application n'est touché. Les raccourcis rangés par NEST retournent sur le bureau.",
+                "Supprimer",
+            ) => {
                 with_app(|app| app.delete(id));
             }
         _ => {}
@@ -1202,10 +1208,10 @@ fn show_tray_menu() {
         return;
     };
     match choice {
-        cmd::ABOUT => inform(&format!(
-            "NEST {}\nNative Desktop Container Manager\n\nYour desktop. Your territory.\n\n100 % Rust · local · sans télémétrie",
-            env!("CARGO_PKG_VERSION")
-        )),
+        cmd::ABOUT => inform(
+            &format!("NEST {}", env!("CARGO_PKG_VERSION")),
+            "Native Desktop Container Manager\n\nYour desktop. Your territory.\n\n100 % Rust · local · sans télémétrie",
+        ),
         cmd::QUIT => unsafe {
             let _ = DestroyWindow(main_hwnd());
         },
@@ -1213,12 +1219,20 @@ fn show_tray_menu() {
         cmd::THEME_LIGHT => set_theme_mode(ThemeMode::Light),
         cmd::THEME_DARK => set_theme_mode(ThemeMode::Dark),
         cmd::RESTORE_ALL => {
-            if confirm(&format!(
-                "Remettre sur le bureau les {} raccourci(s) rangé(s) par NEST ?\n\nIls restent affichés dans leurs containers, comme simples références.",
-                organized_count()
-            )) {
+            if crate::ui::dialog::confirm(
+                None,
+                &format!(
+                    "Remettre sur le bureau les {} raccourci(s) rangé(s) par NEST ?",
+                    organized_count()
+                ),
+                "Ils restent affichés dans leurs containers, comme simples références.",
+                "Remettre sur le bureau",
+            ) {
                 let n = restore_all_organized();
-                inform(&format!("{n} raccourci(s) remis sur le bureau."));
+                inform(
+                    "Raccourcis remis sur le bureau",
+                    &format!("{n} raccourci(s) remis sur le bureau."),
+                );
             }
         }
         other => {
@@ -1449,7 +1463,7 @@ pub fn run() -> Result<()> {
         if let Some(text) = notice {
             tracing::warn!("{text}");
             if !automation::enabled() {
-                inform(&text);
+                inform("NEST", &text);
             }
         }
 

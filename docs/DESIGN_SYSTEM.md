@@ -154,6 +154,33 @@ du survol (le vrai curseur étant ailleurs, Windows envoie aussitôt `WM_MOUSELE
 - UI Automation : la matrice est un élément « Taille de la grille » de valeur
   « 5 × 4 », modifiable.
 
+## Boîtes de dialogue (`ui/dialog.rs`)
+
+Fenêtre modale `NEST.Dialog` (cadre personnalisé comme les paramètres, DWM pour
+coins, bordure et ombre). Largeur 440 px à 96 DPI ; icône 24 px (info / avertissement
+en accent, erreur en `danger`) ; titre `SUBTITLE`, message `BODY` mesuré par
+DirectWrite ; champ natif de hauteur `CONTROL_H` pour la saisie ; pied `FOOTER_H`
+sur `background` avec bordure haute ; boutons de largeur ≥ `BUTTON_MIN_W`, Annuler à
+gauche du bouton principal (Primary, ou Danger pour une suppression).
+
+| API | Usage |
+| --- | --- |
+| `confirm` | Remettre les raccourcis, ranger dans NEST, réinitialiser |
+| `confirm_danger` | Supprimer un container (focus initial sur Annuler) |
+| `inform` / `error` | À propos, avis de démarrage, élément introuvable, erreurs |
+| `ask` | Renommer un élément |
+
+Le propriétaire (fenêtre de paramètres ou fenêtre principale) est désactivé pendant
+la boucle modale. Les couleurs suivent `theme::current()` et sont rafraîchies au
+changement de thème ; les couleurs des containers ne sont jamais lues ni modifiées.
+
+## Contrôles natifs conservés (`ui/native_theme.rs`)
+
+Menus contextuels, menu de la zone de notification et infobulles restent natifs
+(accessibilité et compatibilité complètes). Ils suivent le thème : menus via
+`SetPreferredAppMode` / `FlushMenuThemes` (uxtheme, ordinaux 135/136, build ≥ 18362,
+portée limitée au processus), infobulles via `SetWindowTheme("DarkMode_Explorer")`.
+En contraste élevé, l'apparence système est conservée.
 ## Accessibilité (`ui/uia.rs`)
 
 Les contrôles dessinés sont exposés à UI Automation (Narrateur, NVDA, Accès vocal,

@@ -99,10 +99,13 @@ fn execute(path: &str, verb: Option<PCWSTR>) -> bool {
 pub fn open(path: &str) -> bool {
     if !exists(path) {
         tracing::warn!("launch: target not found {path:?}");
-        crate::app::inform(&format!(
-            "Élément introuvable :\n{path}\n\nIl a peut-être été déplacé, renommé ou supprimé. \
+        crate::app::error(
+            "Élément introuvable",
+            &format!(
+                "{path}\n\nIl a peut-être été déplacé, renommé ou supprimé. \
              Vous pouvez le retirer du container (clic droit › Retirer du container)."
-        ));
+            ),
+        );
         return false;
     }
     let ok = execute(path, None);

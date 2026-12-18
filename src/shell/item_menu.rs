@@ -95,7 +95,8 @@ pub fn show(id: ContainerId, item: ItemId) {
         }
         RENAME => {
             let current = first.display_name().to_string();
-            if let Some(name) = crate::ui::prompt::ask(
+            if let Some(name) = crate::ui::dialog::ask(
+                None,
                 "Renommer dans NEST",
                 "Nom affiché dans le container (l'original n'est pas renommé ; vide = nom d'origine) :",
                 &current,
@@ -108,24 +109,31 @@ pub fn show(id: ContainerId, item: ItemId) {
         }
         RESTORE => match app::restore_item(item) {
             Ok(path) => tracing::info!("restored to {path:?}"),
-            Err(e) => app::inform(&format!(
-                "Le raccourci n'a pas pu être remis sur le bureau :\n{e}"
-            )),
+            Err(e) => app::error(
+                "Restauration impossible",
+                &format!("Le raccourci n'a pas pu être remis sur le bureau :\n{e}"),
+            ),
         },
         ORGANIZE => {
             let text = format!(
-                "Ranger « {} » dans NEST ?\n\n\
-                 Le fichier raccourci sera DÉPLACÉ du bureau vers le dossier de NEST :\n{}\n\n\
+                "Le fichier raccourci sera DÉPLACÉ du bureau vers le dossier de NEST :\n{}\n\n\
                  • il disparaît du bureau et reste disponible dans ce container ;\n\
                  • l'application ou le fichier ciblé n'est pas touché ;\n\
                  • l'opération est enregistrée dans un journal ;\n\
                  • « Restaurer sur le bureau », retirer l'élément ou supprimer le container le remettent sur le bureau.",
-                first.display_name(),
                 super::organize::store_dir().display()
             );
-            if app::confirm(&text) {
+            if crate::ui::dialog::confirm(
+                None,
+                &format!("Ranger « {} » dans NEST ?", first.display_name()),
+                &text,
+                "Ranger",
+            ) {
                 if let Err(e) = app::organize_item(item) {
-                    app::inform(&format!("Le raccourci n'a pas été rangé :\n{e}"));
+                    app::error(
+                        "Rangement impossible",
+                        &format!("Le raccourci n'a pas été rangé :\n{e}"),
+                    );
                 }
             }
         }

@@ -35,8 +35,22 @@ versionnement [SemVer](https://semver.org/lang/fr/).
   d'ancrage, création directe au DPI de ce moniteur. Vérifié aux quatre coins de
   l'écran et en rendu hors écran à 96, 120, 144 et 192 DPI ; configuration
   multi-écrans à DPI mixtes en attente de test manuel.
+- **Boîtes de dialogue NEST** (`ui/dialog.rs`) : confirmation, suppression de
+  container (bouton Danger, focus initial sur Annuler), information, erreur et
+  saisie (renommer) dessinées avec le design system, clair / sombre / contraste
+  élevé, rafraîchies en direct au changement de thème, navigation clavier
+  (Tab, flèches, Entrée, Échap, Espace), accessibilité UIA. Vérifiées par
+  automatisation sur instance isolée (captures, clavier, clic, saisie Unicode,
+  fenêtre propriétaire désactivée pendant la boîte modale) ; usage réel à la souris
+  en attente de test manuel.
+- Menus contextuels et menu de la zone de notification au thème de l'interface
+  (API uxtheme non documentée mais stable depuis Windows 10 1903, sans effet sur
+  les réglages système ; menus natifs conservés sinon). Infobulles des boutons
+  des containers au thème sombre via `SetWindowTheme`.
 
 ### Modifié
+- Toutes les `MessageBox` Windows et l'ancienne invite de saisie sont remplacées
+  par les boîtes de dialogue NEST.
 - L'ancien panneau à contrôles natifs est remplacé par la nouvelle fenêtre.
 - Le libellé « Système » du sélecteur de thème n'est plus serré (taille réduite
   automatiquement quand un libellé ne tient pas).
