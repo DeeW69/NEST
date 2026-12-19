@@ -108,6 +108,9 @@ démonstration sont créés ; ensuite la configuration enregistrée est restaur�
 | Créer, tout afficher/masquer/minimiser/verrouiller, restaurer les raccourcis rangés, quitter | clic droit sur l'icône de notification |
 | Masquer les icônes rangées du bureau (bureau NEST) | clic droit sur l'icône de notification › Bureau NEST : masquer les icônes rangées |
 | Ranger une icône du bureau NEST | la glisser sur un container, ou clic droit › Ranger dans un container |
+| Déplacer des icônes du bureau NEST | les glisser (grille : clic droit sur le fond › Aligner les icônes sur la grille ; Réorganiser les icônes pour revenir aux colonnes) |
+| Sélectionner sur le bureau NEST | clic, Ctrl+clic, rectangle depuis une zone vide, Ctrl+A, flèches ; F2 pour renommer, Entrée pour ouvrir |
+| Remettre un élément d'un container sur le bureau NEST | le glisser du container vers le bureau NEST |
 
 Un élément de container est une **référence** vers un fichier ou dossier Windows réel,
 accessible par toutes les applications même quand NEST est arrêté. Le retirer, ou
@@ -165,9 +168,10 @@ listées dans `docs/VALIDATION-*.md` et ne sont pas automatisées.
 - Un original déplacé vers un autre volume, ou copié puis supprimé, n'est pas suivi
   automatiquement : il est signalé et se rattache en un clic.
 - Un container affiche ses éléments, pas le contenu des dossiers référencés.
-- Bureau NEST (prototype) : disposition automatique en colonnes, pas de clavier ni de
-  lasso, icônes sur l'écran principal seulement, fonds animés recouverts, environ
-  30 Mo de mémoire en plus ; pas encore testé sous Explorer.exe.
+- Bureau NEST (prototype, désactivé par défaut) : fonds animés recouverts, pas de
+  menu complet du shell, environ 35 Mo de mémoire en plus ; pas encore testé sous
+  Explorer.exe, sur deux écrans réels ni au Narrateur (procédure :
+  `docs/TEST-DESKTOP-ENGINE.md`).
 - Testé sur Windows 11 uniquement à ce jour.
 
 ## Contribuer et sécurité

@@ -248,6 +248,19 @@ pub fn execute(line: &str) -> String {
             _ => Err("usage: layer on|off|state".into()),
         },
         "layer-items" => Ok(crate::desktop::engine::visible_items().join("\n")),
+        "layer-ctl" => crate::desktop::engine::automation(rest),
+        "to-desktop" => match (
+            id(0),
+            args.get(1).and_then(|s| s.parse::<u64>().ok()),
+            args.get(2).and_then(|s| s.parse::<i32>().ok()),
+            args.get(3).and_then(|s| s.parse::<i32>().ok()),
+        ) {
+            // to-desktop <container> <item> <x> <y>: drag ended over the layer.
+            (Some(c), Some(item), Some(x), Some(y)) => {
+                Ok(format!("{}", super::items_to_desktop(c, &[item], x, y)))
+            }
+            _ => Err("usage: to-desktop <container> <item> <x> <y>".into()),
+        },
         "layer-refresh" => {
             crate::desktop::engine::refresh();
             Ok("ok".into())

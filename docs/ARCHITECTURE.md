@@ -38,9 +38,10 @@ src/
 │   ├── desktop_filter.rs   liste publiée des éléments du bureau rangés dans un container
 │   └── organize.rs         ancien mode Organisation (restauration seulement)
 ├── desktop/
-│   ├── engine.rs           bureau NEST facultatif : calque par écran, rendu, souris, UIA (D17)
+│   ├── engine.rs           bureau NEST facultatif : calque par écran, rendu, sélection, clavier, glisser-déposer, UIA (D17)
 │   ├── provider.rs         icônes libres : dossiers Bureau, icônes système, exclusion des rangés
-│   ├── layout.rs           grille du bureau (colonnes, DPI, hit-test)
+│   ├── layout.rs           grille du bureau (cellules, DPI)
+│   ├── placement.rs        positions libres / alignées par écran, repli d'un écran absent (logique pure)
 │   ├── wallpaper.rs        fond d'écran de Windows composé par écran (WIC)
 │   ├── reg.rs              lecture seule du registre (réglages Explorer)
 │   ├── integration.rs      ancrage Z-order au bureau, mode compatibilité
@@ -339,6 +340,21 @@ afficher le fond d'écran (essai `examples/eb_probe.rs`).
 - `desktop-filter.txt` (D16) reste publié pour un dessinateur de bureau tiers ; il
   n'est requis par rien.
 
-**Limites.** Voir [DESKTOP-ENGINE.md](DESKTOP-ENGINE.md) (disposition automatique, pas de
-clavier, icônes sur l'écran principal, fonds animés recouverts, non testé sous
-Explorer.exe sur ce poste).
+- Icônes libres (stabilisation) : positions par écran (nom de périphérique + DIP)
+  dans `desktop-layout.json`, alignement facultatif sur la grille, placement
+  automatique, repli sur les écrans présents quand un écran manque sans perdre la
+  position enregistrée (`desktop::placement`, logique pure testée). Sélection
+  multiple, lasso, clavier, F2 (renommage sur le disque sans écraser), menus
+  adaptés. Glisser sur le calque = repositionner (cible du calque : effet NONE) ;
+  aucune suppression de fichier depuis le calque (Suppr sans effet).
+- Contrairement aux containers, le calque prend le **focus clavier** quand on clique
+  dessus (`SetForegroundWindow`), pour la navigation au clavier ; son ordre Z ne
+  change pas (`WM_WINDOWPOSCHANGING` refuse toujours) et `WS_EX_TOOLWINDOW` le garde
+  hors d'Alt+Tab. Alt+F4 y est ignoré.
+- Fond d'écran : en plus de `SPI_SETDESKWALLPAPER`, une empreinte sans appel COM
+  (registre + dates des copies transcodées) est comparée à chaque changement de
+  premier plan (diaporama).
+
+**Limites.** Voir [DESKTOP-ENGINE.md](DESKTOP-ENGINE.md) (fonds animés recouverts, pas
+de mode transparent, non testé sous Explorer.exe ni sur deux écrans réels sur ce
+poste ; procédure : [TEST-DESKTOP-ENGINE.md](TEST-DESKTOP-ENGINE.md)).

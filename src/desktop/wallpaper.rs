@@ -202,6 +202,43 @@ fn from_desktop_wallpaper(monitor: Rect) -> Option<Setting> {
     }
 }
 
+/// Cheap fingerprint of the wallpaper settings: registry values and the
+/// dates of the transcoded copies Windows writes on every change (slide
+/// shows included). No COM call, no decoding: compared on foreground
+/// changes to notice a change Windows did not broadcast.
+pub fn signature() -> String {
+    let reg = |k: &str, v: &str| crate::desktop::reg::string(k, v).unwrap_or_default();
+    let mut s = format!(
+        "{}|{}|{}|{}",
+        reg(r"Control Panel\Desktop", "WallPaper"),
+        reg(r"Control Panel\Desktop", "WallpaperStyle"),
+        reg(r"Control Panel\Desktop", "TileWallpaper"),
+        reg(r"Control Panel\Colors", "Background"),
+    );
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        let dir = std::path::Path::new(&appdata).join(r"Microsoft\Windows\Themes");
+        let mut files: Vec<String> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("Transcoded"))
+            .map(|e| {
+                let t = e
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_nanos());
+                format!("{}={t}", e.file_name().to_string_lossy())
+            })
+            .collect();
+        files.sort();
+        s.push('|');
+        s.push_str(&files.join(","));
+    }
+    s
+}
+
 /// Windows' own decoded copy of the current wallpaper.
 fn transcoded() -> Option<String> {
     let p = std::path::Path::new(&std::env::var_os("APPDATA")?)

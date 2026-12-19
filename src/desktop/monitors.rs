@@ -51,9 +51,12 @@ pub fn work_areas() -> Vec<MonitorArea> {
     areas
 }
 
-/// A connected display: whole area, work area, primary flag, effective DPI.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A connected display: device name, whole area, work area, primary flag,
+/// effective DPI.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Display {
+    /// GDI device name (`\\.\DISPLAY1`): the key of saved icon positions.
+    pub device: String,
     pub rect: Rect,
     pub work: Rect,
     pub primary: bool,
@@ -68,12 +71,17 @@ pub fn displays() -> Vec<Display> {
         _rect: *mut RECT,
         data: LPARAM,
     ) -> BOOL {
+        use windows::Win32::Graphics::Gdi::MONITORINFOEXW;
         let out = &mut *(data.0 as *mut Vec<Display>);
-        let mut info = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        if GetMonitorInfoW(monitor, &mut info).as_bool() {
+        let mut ex = MONITORINFOEXW::default();
+        ex.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(monitor, &mut ex.monitorInfo).as_bool() {
+            let info = ex.monitorInfo;
+            let len = ex
+                .szDevice
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(ex.szDevice.len());
             let (mut dx, mut dy) = (96u32, 96u32);
             let _ = windows::Win32::UI::HiDpi::GetDpiForMonitor(
                 monitor,
@@ -82,6 +90,7 @@ pub fn displays() -> Vec<Display> {
                 &mut dy,
             );
             out.push(Display {
+                device: String::from_utf16_lossy(&ex.szDevice[..len]),
                 rect: to_rect(&info.rcMonitor),
                 work: to_rect(&info.rcWork),
                 primary: info.dwFlags & MONITORINFOF_PRIMARY != 0,

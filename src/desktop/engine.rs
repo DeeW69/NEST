@@ -13,27 +13,45 @@
 //! has to be restored.
 //!
 //! * Icons: [`super::provider`] (content of the desktop folders, system
-//!   icons, minus container members), arranged by [`super::layout`].
+//!   icons, minus container members), placed by [`super::placement`] on
+//!   every display (free or grid-aligned positions, saved per display in
+//!   `desktop-layout.json`, never in the desktop folders).
 //! * Wallpaper: [`super::wallpaper`], recomposed when Windows announces a
-//!   change (`SPI_SETDESKWALLPAPER`) or the displays change.
+//!   change (`SPI_SETDESKWALLPAPER`), when its cheap fingerprint changed
+//!   (checked on foreground changes: slide shows) or the displays change.
 //! * Changes made outside NEST: one change-notification handle per desktop
 //!   folder, waited on by one thread while the layer is on (no polling).
-//! * Interaction: click selects, double-click opens, right-click menus,
-//!   drag to a container / folder / application (shell data object, the
-//!   target decides; NEST never deletes after a drag), drop on the layer is
-//!   handed to the desktop folder (same result as a drop on the Windows
-//!   desktop). UI Automation exposes the icons as list items.
+//! * Interaction: click / Ctrl+click / rubber band / Ctrl+A select, arrows
+//!   move the focus, Enter and double-click open, F2 renames on disk (never
+//!   over an existing name), right-click and Shift+F10 open menus. Dragging
+//!   icons onto the layer only repositions them; onto a container, a folder
+//!   or an application it is a shell drag (the target decides; NEST never
+//!   deletes after a drag). Dropping files from elsewhere is handed to the
+//!   desktop folder (same result as a drop on the Windows desktop) and the
+//!   new icons appear where they were dropped. UI Automation exposes the
+//!   icons as focusable list items.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
-use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
-use windows::Win32::System::Ole::{RegisterDragDrop, RevokeDragDrop, DROPEFFECT};
+use windows::core::{implement, w, HSTRING, PCWSTR};
+use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, POINTL, WPARAM};
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, ClientToScreen, EndPaint, InvalidateRect, PAINTSTRUCT,
+};
+use windows::Win32::System::Com::IDataObject;
+use windows::Win32::System::Ole::{
+    IDropTarget, IDropTarget_Impl, RegisterDragDrop, RevokeDragDrop, DROPEFFECT, DROPEFFECT_MOVE,
+    DROPEFFECT_NONE,
+};
+use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    DragDetect, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+    DragDetect, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE,
+    TRACKMOUSEEVENT, VIRTUAL_KEY, VK_A, VK_APPS, VK_CONTROL, VK_DOWN, VK_END, VK_ESCAPE, VK_F10,
+    VK_F2, VK_F5, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -47,7 +65,7 @@ use crate::render::{color, with_graphics};
 use crate::shell::icons::IconStore;
 use crate::ui::uia;
 
-use super::layout::{self, Grid};
+use super::placement::{self, Arrangement, Screen, Spot};
 use super::provider::{self, DesktopIcon};
 use super::wallpaper;
 
@@ -57,21 +75,26 @@ const OPEN: u32 = 600;
 const COPY_PATH: u32 = 601;
 const PROPERTIES: u32 = 602;
 const LOCATION: u32 = 603;
+const RENAME: u32 = 604;
 const NEW_CONTAINER: u32 = 610;
 const REFRESH: u32 = 611;
 const DISPLAY: u32 = 612;
 const PERSONALIZE: u32 = 613;
 const DISABLE: u32 = 614;
+const SNAP: u32 = 615;
+const ARRANGE: u32 = 616;
 const ADD_BASE: u32 = 700;
+
+/// Opening more icons at once than this asks first (like Explorer).
+const OPEN_CONFIRM: usize = 15;
+/// How long icons created by a drop on the layer are placed at the drop point.
+const INCOMING_WINDOW: Duration = Duration::from_secs(15);
 
 struct Layer {
     hwnd: HWND,
     /// Display area, screen pixels.
     rect: Rect,
-    /// Work area in client pixels (primary display only draws icons).
-    work: Rect,
-    primary: bool,
-    scale: f32,
+    screen: Screen,
     surface: Surface,
     wallpaper: Vec<u8>,
     shown: bool,
@@ -96,19 +119,56 @@ impl Drop for Watcher {
     }
 }
 
+/// Rubber-band selection in progress (screen points).
+struct Band {
+    start: (i32, i32),
+    current: (i32, i32),
+    /// Selection kept from before (Ctrl held).
+    base: HashSet<String>,
+}
+
+/// Files dropped on the layer from elsewhere: their icons are placed at
+/// the drop point when they appear.
+struct Incoming {
+    x: i32,
+    y: i32,
+    known: HashSet<String>,
+    placed: usize,
+    at: Instant,
+}
+
 struct Engine {
     layers: Vec<Layer>,
     icons: Vec<DesktopIcon>,
+    /// Lower-case path (or parsing name) of each icon: positions, selection.
+    keys: Vec<String>,
+    spots: Vec<Spot>,
+    /// Every desktop item, container members included (lower case).
+    all: HashSet<String>,
     members: HashSet<String>,
-    selected: Option<String>,
+    arr: Arrangement,
+    data_dir: PathBuf,
+    selected: HashSet<String>,
+    focus: Option<String>,
     hover: Option<usize>,
+    band: Option<Band>,
+    has_focus: bool,
+    incoming: Option<Incoming>,
+    wall_sig: String,
+    last_render_us: u128,
     store: IconStore,
     dirs: Vec<PathBuf>,
     _watcher: Option<Watcher>,
 }
 
+/// Drag start (screen point) and the dragged icons (keys and cells).
+type SelfDrag = ((i32, i32), Vec<(String, Rect)>);
+
 thread_local! {
     static ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
+    /// Icons being dragged from the layer (keys and cells), with the
+    /// screen point where the drag started.
+    static SELF_DRAG: RefCell<Option<SelfDrag>> = const { RefCell::new(None) };
 }
 
 fn with<R>(f: impl FnOnce(&mut Engine) -> R) -> Option<R> {
@@ -147,12 +207,24 @@ pub fn start(members: HashSet<String>) -> Result<(), String> {
     if dirs.is_empty() {
         return Err("dossier Bureau introuvable".into());
     }
+    let data_dir = crate::data_dir();
     let mut engine = Engine {
         layers: Vec::new(),
         icons: Vec::new(),
+        keys: Vec::new(),
+        spots: Vec::new(),
+        all: HashSet::new(),
         members,
-        selected: None,
+        arr: Arrangement::load(&data_dir),
+        data_dir,
+        selected: HashSet::new(),
+        focus: None,
         hover: None,
+        band: None,
+        has_focus: false,
+        incoming: None,
+        wall_sig: wallpaper::signature(),
+        last_render_us: 0,
         store: IconStore::start(app::main_hwnd()),
         _watcher: watch(&dirs),
         dirs,
@@ -243,17 +315,29 @@ pub fn on_icons_ready() {
     });
 }
 
-/// Displays or work areas changed: rebuild the windows.
+/// Displays or work areas changed: rebuild the windows. Saved positions
+/// are kept; icons of a missing display are placed on the others.
 pub fn on_display_change() {
     let rebuilt = with(|e| {
         for l in &e.layers {
             destroy_layer(l.hwnd);
         }
         e.layers.clear();
+        e.band = None;
         if let Err(err) = e.build_layers() {
             tracing::warn!("desktop layer: {err}");
         }
+        e.layout();
         e.render_all();
+        tracing::info!(
+            "desktop layer rebuilt for {} display(s): {}",
+            e.layers.len(),
+            e.layers
+                .iter()
+                .map(|l| format!("{} {:?} x{}", l.screen.device, l.rect, l.screen.scale))
+                .collect::<Vec<_>>()
+                .join("; ")
+        );
     });
     if rebuilt.is_some() {
         app::restack_all();
@@ -264,33 +348,69 @@ pub fn on_display_change() {
 /// Windows changed the wallpaper.
 pub fn on_wallpaper_change() {
     with(|e| {
-        let virt = virtual_screen(&e.layers);
-        for l in &mut e.layers {
-            l.wallpaper = wallpaper::compose(l.rect, virt, &wallpaper::setting_for(l.rect));
-        }
+        e.wall_sig = wallpaper::signature();
+        e.compose_wallpapers();
         e.render_all();
     });
 }
 
+/// Cheap check (foreground change, resume): recompose only if the
+/// wallpaper fingerprint changed (slide show, change not broadcast).
+pub fn check_wallpaper() {
+    let changed = with(|e| {
+        let sig = wallpaper::signature();
+        (sig != e.wall_sig).then(|| e.wall_sig = sig).is_some()
+    })
+    .unwrap_or(false);
+    if changed {
+        tracing::info!("desktop layer: wallpaper changed (fingerprint)");
+        on_wallpaper_change();
+    }
+}
+
 /// Free icons currently drawn (automation, tests).
 pub fn visible_items() -> Vec<String> {
-    with(|e| {
-        let cap = e.grid().map_or(0, |g| g.capacity());
-        e.icons.iter().take(cap).map(|i| i.path.clone()).collect()
-    })
-    .unwrap_or_default()
+    with(|e| e.icons.iter().map(|i| i.path.clone()).collect()).unwrap_or_default()
 }
 
 /// Save the primary layer's last frame as a BMP (automation).
 pub fn snapshot(path: &str) -> Result<String, String> {
     with(|e| {
         e.render_all();
-        let l = e.layers.iter().find(|l| l.primary).ok_or("no layer")?;
+        let l = e
+            .layers
+            .iter()
+            .find(|l| l.screen.primary)
+            .ok_or("no layer")?;
         let (w, h) = l.surface.size();
         crate::app::write_bmp_pub(path, w, h, l.surface.pixels())?;
         Ok(format!("layer {w}x{h}, {} icon(s)", e.icons.len()))
     })
     .unwrap_or(Err("desktop layer off".into()))
+}
+
+/// Is a layer window the visible window at this screen point?
+pub fn layer_at(x: i32, y: i32) -> bool {
+    let hwnd = unsafe { WindowFromPoint(POINT { x, y }) };
+    if hwnd.is_invalid() {
+        return false;
+    }
+    let root = unsafe { GetAncestor(hwnd, GA_ROOT) };
+    hwnds().iter().any(|h| *h == root || *h == hwnd)
+}
+
+/// Is `target` an item of a desktop folder (or a desktop system icon)?
+pub fn is_desktop_item(target: &str) -> bool {
+    with(|e| e.all.contains(&target.to_lowercase())).unwrap_or(false)
+}
+
+/// Icons about to appear on the layer (taken out of a container) go to
+/// this screen point.
+pub fn put_at(targets: &[String], x: i32, y: i32) {
+    with(|e| {
+        let keys: Vec<String> = targets.iter().map(|t| t.to_lowercase()).collect();
+        e.place_new_at(&keys, x, y);
+    });
 }
 
 fn virtual_screen(layers: &[Layer]) -> Rect {
@@ -307,6 +427,28 @@ fn virtual_screen(layers: &[Layer]) -> Rect {
         r.height = y1 - r.y;
     }
     r
+}
+
+fn d2d(r: Rect, ox: i32, oy: i32) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: (r.x - ox) as f32,
+        top: (r.y - oy) as f32,
+        right: (r.right() - ox) as f32,
+        bottom: (r.bottom() - oy) as f32,
+    }
+}
+
+fn inset(r: D2D_RECT_F, by: f32) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: r.left + by,
+        top: r.top + by,
+        right: r.right - by,
+        bottom: r.bottom - by,
+    }
+}
+
+fn intersects(a: Rect, b: Rect) -> bool {
+    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
 }
 
 impl Engine {
@@ -334,102 +476,214 @@ impl Engine {
                 )
             }
             .map_err(|e| format!("fenêtre du bureau NEST : {e}"))?;
-            if d.primary {
-                register_drop(hwnd, &self.dirs[0]);
-            }
+            register_drop(hwnd, &self.dirs[0]);
             self.layers.push(Layer {
                 hwnd,
                 rect: d.rect,
-                work: Rect::new(
-                    d.work.x - d.rect.x,
-                    d.work.y - d.rect.y,
-                    d.work.width,
-                    d.work.height,
-                ),
-                primary: d.primary,
-                scale: d.dpi as f32 / 96.0,
+                screen: Screen {
+                    device: d.device.clone(),
+                    work: d.work,
+                    scale: d.dpi as f32 / 96.0,
+                    primary: d.primary,
+                },
                 surface: Surface::new(),
                 wallpaper: Vec::new(),
                 shown: false,
             });
         }
-        if !self.layers.iter().any(|l| l.primary) {
-            self.layers[0].primary = true;
+        if !self.layers.iter().any(|l| l.screen.primary) {
+            self.layers[0].screen.primary = true;
         }
+        self.compose_wallpapers();
+        Ok(())
+    }
+
+    fn compose_wallpapers(&mut self) {
         let virt = virtual_screen(&self.layers);
         for l in &mut self.layers {
             l.wallpaper = wallpaper::compose(l.rect, virt, &wallpaper::setting_for(l.rect));
         }
-        Ok(())
+    }
+
+    fn screens(&self) -> Vec<Screen> {
+        self.layers.iter().map(|l| l.screen.clone()).collect()
     }
 
     fn reload_icons(&mut self) {
         let opts = provider::ViewOptions::current();
         let mut all = provider::system_icons();
         all.extend(provider::list_folders(&self.dirs, opts));
+        self.all = all.iter().map(|i| i.path.to_lowercase()).collect();
         self.icons = provider::free_icons(all, &self.members);
-        if let Some(sel) = &self.selected {
-            if !self.icons.iter().any(|i| &i.path == sel) {
-                self.selected = None;
+        self.keys = self.icons.iter().map(|i| i.path.to_lowercase()).collect();
+        // Files dropped on the layer: place the new icons at the drop point.
+        if let Some(mut inc) = self.incoming.take() {
+            if inc.at.elapsed() < INCOMING_WINDOW {
+                let new: Vec<String> = self
+                    .keys
+                    .iter()
+                    .filter(|k| !inc.known.contains(*k))
+                    .cloned()
+                    .collect();
+                if !new.is_empty() {
+                    let g = self.cell_size_at(inc.x, inc.y);
+                    let y = inc.y + inc.placed as i32 * g.1;
+                    self.place_new_at(&new, inc.x, y);
+                    inc.placed += new.len();
+                    inc.known.extend(new);
+                }
+                self.incoming = Some(inc);
             }
         }
+        let present: HashSet<&String> = self.keys.iter().collect();
+        self.selected.retain(|k| present.contains(k));
+        if self.focus.as_ref().is_some_and(|f| !present.contains(f)) {
+            self.focus = None;
+        }
         self.hover = None;
+        self.layout();
     }
 
-    fn primary(&self) -> Option<&Layer> {
-        self.layers.iter().find(|l| l.primary)
+    fn layout(&mut self) {
+        self.spots = placement::place(&self.keys, &self.screens(), &self.arr);
     }
 
-    fn grid(&self) -> Option<Grid> {
-        self.primary().map(|l| layout::grid(l.work, l.scale))
+    fn save_arrangement(&self) {
+        if let Err(e) = self.arr.save(&self.data_dir) {
+            tracing::warn!("desktop layout not saved: {e}");
+        }
+    }
+
+    fn cell_size_at(&self, x: i32, y: i32) -> (i32, i32) {
+        let screens = self.screens();
+        if screens.is_empty() {
+            return (78, 96);
+        }
+        let g = placement::grid_of(&screens[placement::screen_at(&screens, x, y)]);
+        (g.cell_w, g.cell_h)
+    }
+
+    /// Positions for icons not drawn yet, from a screen point downwards.
+    fn place_new_at(&mut self, keys: &[String], x: i32, y: i32) {
+        let (cw, ch) = self.cell_size_at(x, y);
+        let want: Vec<(String, i32, i32)> = keys
+            .iter()
+            .enumerate()
+            .map(|(i, k)| (k.clone(), x - cw / 2, y - ch / 2 + i as i32 * ch))
+            .collect();
+        let fixed: Vec<Spot> = self
+            .keys
+            .iter()
+            .zip(&self.spots)
+            .filter(|(k, _)| !keys.contains(k))
+            .map(|(_, s)| *s)
+            .collect();
+        let settled = placement::settle(&want, &fixed, &self.screens(), self.arr.snap);
+        self.arr.positions.extend(settled);
+        self.save_arrangement();
+    }
+
+    /// Icons dragged on the layer by (dx, dy): new positions, saved.
+    fn move_icons(&mut self, items: &[(String, Rect)], dx: i32, dy: i32) {
+        let moving: HashSet<&String> = items.iter().map(|(k, _)| k).collect();
+        let fixed: Vec<Spot> = self
+            .keys
+            .iter()
+            .zip(&self.spots)
+            .filter(|(k, _)| !moving.contains(k))
+            .map(|(_, s)| *s)
+            .collect();
+        let want: Vec<(String, i32, i32)> = items
+            .iter()
+            .map(|(k, r)| (k.clone(), r.x + dx, r.y + dy))
+            .collect();
+        let settled = placement::settle(&want, &fixed, &self.screens(), self.arr.snap);
+        tracing::info!(
+            "desktop layer: {} icon(s) moved by ({dx}, {dy})",
+            settled.len()
+        );
+        self.arr.positions.extend(settled);
+        self.save_arrangement();
+        self.layout();
+        self.render_all();
+    }
+
+    fn index_of(&self, key: &str) -> Option<usize> {
+        self.keys.iter().position(|k| k == key)
+    }
+
+    /// Selected icons, in display order.
+    fn selection(&self) -> Vec<usize> {
+        (0..self.keys.len())
+            .filter(|i| self.selected.contains(&self.keys[*i]))
+            .collect()
     }
 
     fn render_all(&mut self) {
-        let grid = self.grid();
-        let icon_px = grid.map_or(48, |g| g.icon) as u32;
-        for i in &self.icons {
-            self.store.request(&i.path, icon_px);
+        let all: Vec<usize> = (0..self.layers.len()).collect();
+        self.render(&all);
+    }
+
+    /// Re-render the layers showing these icons.
+    fn render_icons(&mut self, icons: &[usize]) {
+        let mut which: Vec<usize> = icons
+            .iter()
+            .filter_map(|i| self.spots.get(*i).map(|s| s.screen))
+            .collect();
+        which.sort_unstable();
+        which.dedup();
+        self.render(&which);
+    }
+
+    fn render(&mut self, which: &[usize]) {
+        if which.is_empty() {
+            return;
         }
+        let started = Instant::now();
+        let band = self
+            .band
+            .as_ref()
+            .map(|b| placement::band_rect(b.start, b.current));
         let Engine {
             layers,
             icons,
+            keys,
+            spots,
             selected,
+            focus,
             hover,
+            has_focus,
             store,
             ..
         } = self;
-        for l in layers.iter_mut() {
+        for (li, l) in layers.iter_mut().enumerate() {
+            if !which.contains(&li) {
+                continue;
+            }
+            let grid = placement::grid_of(&l.screen);
+            let icon_px = grid.icon as u32;
+            let mine: Vec<usize> = (0..icons.len())
+                .filter(|i| spots.get(*i).is_some_and(|s| s.screen == li))
+                .collect();
+            for i in &mine {
+                store.request(&icons[*i].path, icon_px);
+            }
             let (w, h) = (l.rect.width, l.rect.height);
+            let (ox, oy) = (l.rect.x, l.rect.y);
+            let scale = l.screen.scale;
             let base = std::mem::take(&mut l.wallpaper);
-            let primary = l.primary;
-            let scale = l.scale;
+            let band_here = band.filter(|b| intersects(*b, l.rect));
             let r = l.surface.draw_over(w, h, &base, |rt, cache| {
-                if !primary {
-                    return;
-                }
-                let Some(g) = grid else { return };
                 with_graphics(|gfx| {
                     let p = Painter { rt, g: gfx, scale };
                     let fmt = p.format(typography::CAPTION);
-                    for (idx, icon) in icons.iter().take(g.capacity()).enumerate() {
-                        let c = g.cell(idx);
-                        let cell = crate::render::design::painter::rf(
-                            crate::render::design::metrics::RectF::new(
-                                c.x as f32,
-                                c.y as f32,
-                                (c.x + c.width) as f32,
-                                (c.y + c.height) as f32,
-                            ),
-                        );
-                        let is_sel = selected.as_deref() == Some(icon.path.as_str());
-                        if is_sel || *hover == Some(idx) {
-                            let inner = windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F {
-                                left: cell.left + 2.0 * scale,
-                                top: cell.top + 2.0 * scale,
-                                right: cell.right - 2.0 * scale,
-                                bottom: cell.bottom - 2.0 * scale,
-                            };
-                            let white = Rgb(255, 255, 255);
+                    let white = Rgb(255, 255, 255);
+                    for &i in &mine {
+                        let icon = &icons[i];
+                        let cell = d2d(spots[i].rect, ox, oy);
+                        let is_sel = selected.contains(&keys[i]);
+                        if is_sel || *hover == Some(i) {
+                            let inner = inset(cell, 2.0 * scale);
                             p.fill_rounded(
                                 inner,
                                 3.0 * scale,
@@ -439,13 +693,21 @@ impl Engine {
                                 p.stroke_rounded(inner, 3.0 * scale, scale, color(white, 0.45));
                             }
                         }
-                        let ix = cell.left + ((g.cell_w - g.icon) as f32 / 2.0).round();
+                        if *has_focus && focus.as_deref() == Some(keys[i].as_str()) {
+                            p.stroke_rounded(
+                                inset(cell, 1.0 * scale),
+                                3.0 * scale,
+                                scale,
+                                color(white, 0.9),
+                            );
+                        }
+                        let ix = cell.left + ((grid.cell_w - grid.icon) as f32 / 2.0).round();
                         let iy = cell.top + (6.0 * scale).round();
-                        let ir = windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F {
+                        let ir = D2D_RECT_F {
                             left: ix,
                             top: iy,
-                            right: ix + g.icon as f32,
-                            bottom: iy + g.icon as f32,
+                            right: ix + grid.icon as f32,
+                            bottom: iy + grid.icon as f32,
                         };
                         if let Some(b) =
                             cache.get(&icon.path, icon_px, || store.get(&icon.path, icon_px))
@@ -453,7 +715,7 @@ impl Engine {
                             p.bitmap(&b, ir, 1.0);
                         }
                         if let Some(fmt) = &fmt {
-                            let lb = windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F {
+                            let lb = D2D_RECT_F {
                                 left: cell.left + 2.0 * scale,
                                 top: ir.bottom + 4.0 * scale,
                                 right: cell.right - 2.0 * scale,
@@ -461,7 +723,7 @@ impl Engine {
                             };
                             // Desktop text: white with a soft dark shadow,
                             // readable on any wallpaper.
-                            let shadow = windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F {
+                            let shadow = D2D_RECT_F {
                                 left: lb.left + scale,
                                 top: lb.top + scale,
                                 right: lb.right + scale,
@@ -479,11 +741,17 @@ impl Engine {
                                 &icon.name,
                                 fmt,
                                 lb,
-                                color(Rgb(255, 255, 255), 1.0),
+                                color(white, 1.0),
                                 Align::Center,
                                 true,
                             );
                         }
+                    }
+                    if let Some(b) = band_here {
+                        let r = d2d(b, ox, oy);
+                        let accent = Rgb(0, 120, 215);
+                        p.fill_rounded(r, 0.0, color(accent, 0.25));
+                        p.stroke_rounded(r, 0.0, scale, color(accent, 0.9));
                     }
                 });
             });
@@ -495,68 +763,363 @@ impl Engine {
                 let _ = InvalidateRect(l.hwnd, None, false);
             }
         }
+        self.last_render_us = started.elapsed().as_micros();
     }
 
     fn layer_of(&self, hwnd: HWND) -> Option<&Layer> {
         self.layers.iter().find(|l| l.hwnd == hwnd)
     }
 
-    fn hit(&self, hwnd: HWND, x: i32, y: i32) -> Option<usize> {
-        let l = self.layer_of(hwnd)?;
-        if !l.primary {
+    /// Icon under a screen point (the last drawn wins).
+    fn hit(&self, x: i32, y: i32) -> Option<usize> {
+        (0..self.spots.len()).rev().find(|&i| {
+            let s = &self.spots[i];
+            let scale = self.layers.get(s.screen).map_or(1.0, |l| l.screen.scale);
+            let pad = (2.0 * scale).round() as i32;
+            let r = s.rect;
+            x >= r.x + pad && x < r.right() - pad && y >= r.y + pad && y < r.bottom() - pad
+        })
+    }
+
+    /// Replace the selection; re-render what changed.
+    fn select(&mut self, keys: HashSet<String>, focus: Option<String>) {
+        let changed: Vec<usize> = (0..self.keys.len())
+            .filter(|i| {
+                let k = &self.keys[*i];
+                self.selected.contains(k) != keys.contains(k)
+                    || self.focus.as_ref() == Some(k)
+                    || focus.as_ref() == Some(k)
+            })
+            .collect();
+        self.selected = keys;
+        self.focus = focus;
+        self.render_icons(&changed);
+    }
+
+    fn uia_focus(&self) {
+        let Some(i) = self.focus.as_deref().and_then(|f| self.index_of(f)) else {
+            return;
+        };
+        if let Some(l) = self.spots.get(i).and_then(|s| self.layers.get(s.screen)) {
+            uia::focus_changed(l.hwnd, i as i32, &UIA_SOURCE);
+        }
+    }
+
+    // --- band ------------------------------------------------------------------
+
+    fn band_update(&mut self, x: i32, y: i32) {
+        let Some(b) = self.band.as_mut() else { return };
+        let old = placement::band_rect(b.start, b.current);
+        b.current = (x, y);
+        let new = placement::band_rect(b.start, b.current);
+        let mut keys = b.base.clone();
+        for i in placement::in_band(&self.spots, new) {
+            keys.insert(self.keys[i].clone());
+        }
+        self.selected = keys;
+        let which: Vec<usize> = (0..self.layers.len())
+            .filter(|i| {
+                let r = self.layers[*i].rect;
+                intersects(r, old) || intersects(r, new)
+            })
+            .collect();
+        self.render(&which);
+    }
+
+    fn band_end(&mut self) {
+        if let Some(b) = self.band.take() {
+            let r = placement::band_rect(b.start, b.current);
+            let which: Vec<usize> = (0..self.layers.len())
+                .filter(|i| intersects(self.layers[*i].rect, r))
+                .collect();
+            self.render(&which);
+        }
+    }
+
+    // --- keyboard --------------------------------------------------------------
+
+    /// Arrow, Home/End, Ctrl+A, Escape, Space. Returns an action to run
+    /// outside the engine borrow (open, rename, menu).
+    fn key(&mut self, vk: VIRTUAL_KEY, ctrl: bool, shift: bool) -> Option<KeyAction> {
+        let n = self.keys.len();
+        if n == 0 {
             return None;
         }
-        self.grid()?.hit(self.icons.len(), x, y)
+        let current = self.focus.as_deref().and_then(|f| self.index_of(f));
+        let dir = match vk {
+            VK_LEFT => Some((-1, 0)),
+            VK_RIGHT => Some((1, 0)),
+            VK_UP => Some((0, -1)),
+            VK_DOWN => Some((0, 1)),
+            _ => None,
+        };
+        let target = if let Some((dx, dy)) = dir {
+            Some(match current {
+                Some(c) => placement::neighbour(&self.spots, c, dx, dy).unwrap_or(c),
+                None => 0,
+            })
+        } else if vk == VK_HOME {
+            Some(0)
+        } else if vk == VK_END {
+            Some(n - 1)
+        } else {
+            None
+        };
+        if let Some(t) = target {
+            let key = self.keys[t].clone();
+            let mut sel = if ctrl || shift {
+                self.selected.clone()
+            } else {
+                HashSet::new()
+            };
+            if !ctrl {
+                sel.insert(key.clone());
+            }
+            self.select(sel, Some(key));
+            self.uia_focus();
+            return None;
+        }
+        match vk {
+            VK_A if ctrl => {
+                let all: HashSet<String> = self.keys.iter().cloned().collect();
+                let focus = self.focus.clone().or_else(|| self.keys.first().cloned());
+                self.select(all, focus);
+                None
+            }
+            VK_ESCAPE => {
+                let focus = self.focus.clone();
+                self.select(HashSet::new(), focus);
+                None
+            }
+            VK_SPACE if ctrl => {
+                let f = self.focus.clone()?;
+                let mut sel = self.selected.clone();
+                if !sel.remove(&f) {
+                    sel.insert(f.clone());
+                }
+                self.select(sel, Some(f));
+                None
+            }
+            VK_RETURN => Some(KeyAction::Open),
+            VK_F2 => Some(KeyAction::Rename),
+            VK_F5 => Some(KeyAction::Refresh),
+            _ => None,
+        }
     }
 }
 
-/// Drop on the layer = drop on the desktop folder (the shell decides: copy,
-/// move or link, exactly like on the Windows desktop).
-fn register_drop(hwnd: HWND, dir: &std::path::Path) {
-    use windows::Win32::System::Ole::IDropTarget;
+enum KeyAction {
+    Open,
+    Rename,
+    Refresh,
+}
+
+/// Drop target of a layer: icons dragged from the layer itself are only
+/// repositioned (no file operation, effect NONE); anything else goes to
+/// the desktop folder's own drop target, as on the Windows desktop.
+#[implement(IDropTarget)]
+struct LayerDrop {
+    inner: Option<IDropTarget>,
+    own: Cell<bool>,
+}
+
+fn self_dragging() -> bool {
+    SELF_DRAG.with(|d| d.borrow().is_some())
+}
+
+fn set_effect(effect: *mut DROPEFFECT, value: DROPEFFECT) {
+    unsafe {
+        if let Some(e) = effect.as_mut() {
+            *e = value;
+        }
+    }
+}
+
+impl IDropTarget_Impl for LayerDrop_Impl {
+    fn DragEnter(
+        &self,
+        data: Option<&IDataObject>,
+        keys: MODIFIERKEYS_FLAGS,
+        pt: &POINTL,
+        effect: *mut DROPEFFECT,
+    ) -> windows::core::Result<()> {
+        self.own.set(self_dragging());
+        if self.own.get() {
+            set_effect(effect, DROPEFFECT_MOVE);
+            return Ok(());
+        }
+        match &self.inner {
+            Some(t) => unsafe { t.DragEnter(data, keys, *pt, effect) },
+            None => {
+                set_effect(effect, DROPEFFECT_NONE);
+                Ok(())
+            }
+        }
+    }
+
+    fn DragOver(
+        &self,
+        keys: MODIFIERKEYS_FLAGS,
+        pt: &POINTL,
+        effect: *mut DROPEFFECT,
+    ) -> windows::core::Result<()> {
+        if self.own.get() {
+            set_effect(effect, DROPEFFECT_MOVE);
+            return Ok(());
+        }
+        match &self.inner {
+            Some(t) => unsafe { t.DragOver(keys, *pt, effect) },
+            None => {
+                set_effect(effect, DROPEFFECT_NONE);
+                Ok(())
+            }
+        }
+    }
+
+    fn DragLeave(&self) -> windows::core::Result<()> {
+        if self.own.replace(false) {
+            return Ok(());
+        }
+        match &self.inner {
+            Some(t) => unsafe { t.DragLeave() },
+            None => Ok(()),
+        }
+    }
+
+    fn Drop(
+        &self,
+        data: Option<&IDataObject>,
+        keys: MODIFIERKEYS_FLAGS,
+        pt: &POINTL,
+        effect: *mut DROPEFFECT,
+    ) -> windows::core::Result<()> {
+        if self.own.replace(false) {
+            // Repositioning only: the files are not touched.
+            set_effect(effect, DROPEFFECT_NONE);
+            if let Some((origin, items)) = SELF_DRAG.with(|d| d.borrow().clone()) {
+                let (dx, dy) = (pt.x - origin.0, pt.y - origin.1);
+                with(|e| e.move_icons(&items, dx, dy));
+            }
+            return Ok(());
+        }
+        // New desktop items appearing soon go where they were dropped.
+        with(|e| {
+            e.incoming = Some(Incoming {
+                x: pt.x,
+                y: pt.y,
+                known: e.keys.iter().cloned().collect(),
+                placed: 0,
+                at: Instant::now(),
+            });
+        });
+        match &self.inner {
+            Some(t) => unsafe { t.Drop(data, keys, *pt, effect) },
+            None => {
+                set_effect(effect, DROPEFFECT_NONE);
+                Ok(())
+            }
+        }
+    }
+}
+
+/// The desktop folder's own drop target for a window.
+fn folder_drop_target(hwnd: HWND, dir: &std::path::Path) -> Option<IDropTarget> {
     use windows::Win32::UI::Shell::{IShellFolder, SHBindToObject, SHParseDisplayName};
     unsafe {
         let mut pidl = std::ptr::null_mut();
-        if SHParseDisplayName(&HSTRING::from(dir.as_os_str()), None, &mut pidl, 0, None).is_err() {
-            return;
-        }
+        SHParseDisplayName(&HSTRING::from(dir.as_os_str()), None, &mut pidl, 0, None).ok()?;
         let folder: windows::core::Result<IShellFolder> = SHBindToObject(None, pidl, None);
         windows::Win32::UI::Shell::ILFree(Some(pidl));
-        let target = folder.and_then(|f| f.CreateViewObject::<_, IDropTarget>(hwnd));
-        match target {
-            Ok(t) => {
-                if let Err(e) = RegisterDragDrop(hwnd, &t) {
-                    tracing::warn!("desktop layer: drop target not registered ({e})");
-                }
+        match folder.and_then(|f| f.CreateViewObject::<_, IDropTarget>(hwnd)) {
+            Ok(t) => Some(t),
+            Err(e) => {
+                tracing::warn!("desktop layer: no drop target for the desktop folder ({e})");
+                None
             }
-            Err(e) => tracing::warn!("desktop layer: no drop target for the desktop folder ({e})"),
         }
     }
 }
 
-/// Start a shell drag of one desktop item. NEST never deletes the source:
-/// with a "move" result, the target (Explorer, a folder) has moved it.
-fn drag(hwnd: HWND, path: &str) {
-    use windows::Win32::System::Com::IDataObject;
-    use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE};
+fn register_drop(hwnd: HWND, dir: &std::path::Path) {
+    let target: IDropTarget = LayerDrop {
+        inner: folder_drop_target(hwnd, dir),
+        own: Cell::new(false),
+    }
+    .into();
+    if let Err(e) = unsafe { RegisterDragDrop(hwnd, &target) } {
+        tracing::warn!("desktop layer: drop target not registered ({e})");
+    }
+}
+
+/// Shell data object for several items (one parent or not).
+fn data_object(paths: &[String]) -> Option<IDataObject> {
+    use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     use windows::Win32::UI::Shell::{
-        BHID_DataObject, IShellItem, SHCreateItemFromParsingName, SHDoDragDrop,
+        BHID_DataObject, ILFree, IShellItemArray, SHCreateShellItemArrayFromIDLists,
+        SHParseDisplayName,
     };
     unsafe {
-        let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(path), None)
-        else {
-            return;
-        };
-        let Ok(data) = item.BindToHandler::<_, IDataObject>(None, &BHID_DataObject) else {
-            return;
-        };
-        let effects: DROPEFFECT = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
-        match SHDoDragDrop(hwnd, &data, None, effects) {
-            Ok(e) => tracing::info!("desktop drag of {path:?}: effect {}", e.0),
-            Err(e) => tracing::debug!("desktop drag cancelled ({e})"),
+        let mut pidls: Vec<*mut ITEMIDLIST> = Vec::new();
+        for p in paths {
+            let mut pidl = std::ptr::null_mut();
+            if SHParseDisplayName(&HSTRING::from(p.as_str()), None, &mut pidl, 0, None).is_ok() {
+                pidls.push(pidl);
+            }
         }
+        let consts: Vec<*const ITEMIDLIST> = pidls.iter().map(|p| *p as *const _).collect();
+        let r = if consts.is_empty() {
+            None
+        } else {
+            SHCreateShellItemArrayFromIDLists(&consts)
+                .and_then(|a: IShellItemArray| {
+                    a.BindToHandler::<_, IDataObject>(None, &BHID_DataObject)
+                })
+                .ok()
+        };
+        for p in pidls {
+            ILFree(Some(p));
+        }
+        r
     }
-    // The item may have been added to a container or moved by the target.
+}
+
+/// Start a shell drag of the selected desktop items. NEST never deletes a
+/// source: with a "move" result, the target (Explorer, a folder) moved it.
+fn drag(hwnd: HWND, origin: (i32, i32)) {
+    use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_LINK};
+    use windows::Win32::UI::Shell::SHDoDragDrop;
+    let Some((paths, items)) = with(|e| {
+        let sel = e.selection();
+        let paths: Vec<String> = sel.iter().map(|i| e.icons[*i].path.clone()).collect();
+        let items: Vec<(String, Rect)> = sel
+            .iter()
+            .map(|i| (e.keys[*i].clone(), e.spots[*i].rect))
+            .collect();
+        (paths, items)
+    }) else {
+        return;
+    };
+    if paths.is_empty() {
+        return;
+    }
+    let data = data_object(&paths).or_else(|| {
+        // Items of different parents not supported by the shell: drag the
+        // first one only.
+        tracing::info!(
+            "desktop drag: one data object for {} items refused",
+            paths.len()
+        );
+        data_object(&paths[..1])
+    });
+    let Some(data) = data else { return };
+    SELF_DRAG.with(|d| *d.borrow_mut() = Some((origin, items)));
+    let effects: DROPEFFECT = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
+    match unsafe { SHDoDragDrop(hwnd, &data, None, effects) } {
+        Ok(e) => tracing::info!("desktop drag of {} item(s): effect {}", paths.len(), e.0),
+        Err(e) => tracing::debug!("desktop drag cancelled ({e})"),
+    }
+    SELF_DRAG.with(|d| *d.borrow_mut() = None);
+    // The items may have been added to a container or moved by the target.
     app::check_paths();
     refresh();
 }
@@ -635,16 +1198,107 @@ fn open(path: &str) {
     }
 }
 
-fn item_menu(icon: DesktopIcon) {
+fn open_icons(icons: &[DesktopIcon]) {
+    if icons.len() > OPEN_CONFIRM
+        && !crate::ui::dialog::confirm(
+            None,
+            "Ouvrir les éléments",
+            &format!("Ouvrir {} éléments en même temps ?", icons.len()),
+            "Ouvrir",
+        )
+    {
+        return;
+    }
+    for i in icons {
+        open(&i.path);
+    }
+}
+
+fn selected_icons() -> Vec<DesktopIcon> {
+    with(|e| {
+        e.selection()
+            .into_iter()
+            .map(|i| e.icons[i].clone())
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// Rename a desktop item on disk (F2). Never replaces an existing name;
+/// the saved position, the selection and container references follow.
+pub fn rename_to(path: &str, name: &str) -> Result<String, String> {
+    let current = std::path::Path::new(path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if name.trim() == current {
+        return Ok(path.to_string());
+    }
+    let new = crate::shell::fsref::rename_on_disk(path, name)?;
+    let new = new.display().to_string();
+    let n = app::rebase_items(path, &new);
+    let (old_key, new_key) = (path.to_lowercase(), new.to_lowercase());
+    with(|e| {
+        if let Some(p) = e.arr.positions.remove(&old_key) {
+            e.arr.positions.insert(new_key.clone(), p);
+            e.save_arrangement();
+        }
+        if e.selected.remove(&old_key) {
+            e.selected.insert(new_key.clone());
+        }
+        if e.focus.as_deref() == Some(old_key.as_str()) {
+            e.focus = Some(new_key.clone());
+        }
+    });
+    tracing::info!(
+        "desktop item renamed on disk by NEST: {path:?} -> {new:?} ({n} container item(s) updated)"
+    );
+    refresh();
+    Ok(new)
+}
+
+fn rename(icon: &DesktopIcon) {
+    if icon.system {
+        return;
+    }
+    let current = std::path::Path::new(&icon.path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let Some(name) = crate::ui::dialog::ask(
+        None,
+        "Renommer",
+        "Nouveau nom du fichier ou dossier (sur le disque). Un nom déjà utilisé est refusé :",
+        &current,
+    ) else {
+        return;
+    };
+    if let Err(e) = rename_to(&icon.path, &name) {
+        app::error("Renommage impossible", &e);
+    }
+}
+
+fn item_menu(icons: Vec<DesktopIcon>) {
+    let Some(first) = icons.first().cloned() else {
+        return;
+    };
+    let single = icons.len() == 1;
     let containers = app::containers();
     let add: Vec<MenuEntry> = containers
         .iter()
         .enumerate()
         .map(|(i, (_, title))| MenuEntry::item(ADD_BASE + i as u32, title.clone()))
         .collect();
-    let fs = !icon.system;
+    let all_fs = icons.iter().all(|i| !i.system);
     let mut entries = vec![
-        MenuEntry::item(OPEN, "Ouvrir"),
+        MenuEntry::item(
+            OPEN,
+            if single {
+                "Ouvrir".to_string()
+            } else {
+                format!("Ouvrir les {} éléments", icons.len())
+            },
+        ),
         MenuEntry::separator(),
         if add.is_empty() {
             MenuEntry::disabled(ADD_BASE, "Ranger dans un container")
@@ -652,43 +1306,82 @@ fn item_menu(icon: DesktopIcon) {
             MenuEntry::submenu("Ranger dans un container", add)
         },
     ];
-    if fs {
+    if all_fs {
         entries.push(MenuEntry::item(COPY_PATH, "Copier le chemin"));
-        entries.push(MenuEntry::item(LOCATION, "Ouvrir l'emplacement"));
+        if single {
+            entries.push(MenuEntry::item(LOCATION, "Ouvrir l'emplacement"));
+            entries.push(MenuEntry::item(RENAME, "Renommer\tF2"));
+        }
     }
-    entries.push(MenuEntry::separator());
-    entries.push(MenuEntry::item(PROPERTIES, "Propriétés"));
+    if single {
+        entries.push(MenuEntry::separator());
+        entries.push(MenuEntry::item(PROPERTIES, "Propriétés"));
+    }
     let Some(choice) = app::track_menu(&entries) else {
         return;
     };
     match choice {
-        OPEN => open(&icon.path),
+        OPEN => open_icons(&icons),
         COPY_PATH => {
-            let _ = crate::shell::fsref::copy_text(&icon.path);
+            let text: Vec<&str> = icons.iter().map(|i| i.path.as_str()).collect();
+            let _ = crate::shell::fsref::copy_text(&text.join("\r\n"));
         }
         LOCATION => {
-            crate::shell::launch::open_location(&icon.path);
+            crate::shell::launch::open_location(&first.path);
         }
+        RENAME => rename(&first),
         PROPERTIES => {
-            crate::shell::launch::properties(&icon.path);
+            crate::shell::launch::properties(&first.path);
         }
         c if c >= ADD_BASE && ((c - ADD_BASE) as usize) < containers.len() => {
             let id = containers[(c - ADD_BASE) as usize].0;
-            let item = crate::shell::dragdrop::DroppedItem {
-                target: icon.path.clone(),
-                is_dir: icon.is_dir,
-                name: icon.system.then(|| icon.name.clone()),
-            };
-            app::add_paths(id, None, vec![item]);
+            let items = icons
+                .iter()
+                .map(|icon| crate::shell::dragdrop::DroppedItem {
+                    target: icon.path.clone(),
+                    is_dir: icon.is_dir,
+                    name: icon.system.then(|| icon.name.clone()),
+                })
+                .collect();
+            app::add_paths(id, None, items);
         }
         _ => {}
     }
 }
 
+/// Grid snapping on or off (saved).
+pub fn set_snap(on: bool) {
+    with(|e| {
+        e.arr.snap = on;
+        e.save_arrangement();
+        e.layout();
+        e.render_all();
+        tracing::info!(
+            "desktop layer: grid alignment {}",
+            if on { "on" } else { "off" }
+        );
+    });
+}
+
+/// Forget every saved position: icons arranged in columns again.
+pub fn arrange() {
+    with(|e| {
+        e.arr.positions.clear();
+        e.save_arrangement();
+        e.layout();
+        e.render_all();
+        tracing::info!("desktop layer: icons arranged");
+    });
+}
+
 fn background_menu() {
+    let snap = with(|e| e.arr.snap).unwrap_or(true);
     let entries = vec![
         MenuEntry::item(NEW_CONTAINER, "Créer un container"),
-        MenuEntry::item(REFRESH, "Actualiser"),
+        MenuEntry::item(REFRESH, "Actualiser\tF5"),
+        MenuEntry::separator(),
+        MenuEntry::check(SNAP, "Aligner les icônes sur la grille", snap),
+        MenuEntry::item(ARRANGE, "Réorganiser les icônes"),
         MenuEntry::separator(),
         MenuEntry::item(DISPLAY, "Paramètres d'affichage"),
         MenuEntry::item(PERSONALIZE, "Personnaliser"),
@@ -698,6 +1391,8 @@ fn background_menu() {
     match app::track_menu(&entries) {
         Some(NEW_CONTAINER) => app::new_container(),
         Some(REFRESH) => refresh(),
+        Some(SNAP) => set_snap(!snap),
+        Some(ARRANGE) => arrange(),
         Some(DISPLAY) => shell_open("ms-settings:display"),
         Some(PERSONALIZE) => shell_open("ms-settings:personalization-background"),
         Some(DISABLE) => app::set_desktop_layer(false),
@@ -705,32 +1400,300 @@ fn background_menu() {
     }
 }
 
-fn client_point(lparam: LPARAM) -> (i32, i32) {
-    (
-        (lparam.0 & 0xFFFF) as i16 as i32,
-        ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
-    )
+/// Menu for the selection, or the background menu without one.
+fn context_menu() {
+    let icons = selected_icons();
+    if icons.is_empty() {
+        background_menu();
+    } else {
+        item_menu(icons);
+    }
+}
+
+fn run_key_action(action: KeyAction) {
+    match action {
+        KeyAction::Open => open_icons(&selected_icons()),
+        KeyAction::Rename => {
+            let icons = selected_icons();
+            if let [icon] = icons.as_slice() {
+                rename(icon);
+            }
+        }
+        KeyAction::Refresh => refresh(),
+    }
+}
+
+/// Keyboard input on a layer (also used by automation).
+pub fn key(vk: u16, ctrl: bool, shift: bool) {
+    if let Some(a) = with(|e| e.key(VIRTUAL_KEY(vk), ctrl, shift)).flatten() {
+        run_key_action(a);
+    }
+}
+
+fn screen_point(hwnd: HWND, lparam: LPARAM) -> (i32, i32) {
+    let mut pt = POINT {
+        x: (lparam.0 & 0xFFFF) as i16 as i32,
+        y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
+    };
+    unsafe {
+        let _ = ClientToScreen(hwnd, &mut pt);
+    }
+    (pt.x, pt.y)
+}
+
+fn pressed(vk: VIRTUAL_KEY) -> bool {
+    unsafe { GetKeyState(vk.0 as i32) < 0 }
+}
+
+/// Take the keyboard focus (click on the layer). The Z-order does not
+/// change: `WM_WINDOWPOSCHANGING` keeps refusing it.
+fn activate(hwnd: HWND) {
+    unsafe {
+        let _ = SetForegroundWindow(hwnd);
+        let _ = SetFocus(hwnd);
+    }
+}
+
+// --- Automation (isolated test instances) ------------------------------------
+
+/// `layer-ctl …`: drive the layer without the user's mouse or keyboard.
+pub fn automation(args: &str) -> Result<String, String> {
+    let parts: Vec<&str> = args.split_whitespace().collect();
+    let num = |i: usize| -> Result<i32, String> {
+        parts
+            .get(i)
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| format!("argument {i} manquant"))
+    };
+    let off = || "desktop layer off".to_string();
+    match parts.first().copied() {
+        Some("spots") => with(|e| {
+            (0..e.keys.len())
+                .map(|i| {
+                    let s = e.spots[i];
+                    format!(
+                        "{}\t{}\t{}\t{}\t{}",
+                        e.icons[i].path,
+                        e.layers.get(s.screen).map_or("?", |l| l.screen.device.as_str()),
+                        s.rect.x,
+                        s.rect.y,
+                        if e.selected.contains(&e.keys[i]) { "selected" } else { "" }
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .ok_or_else(off),
+        Some("stats") => with(|e| {
+            format!(
+                "icons={} layers={} selected={} focus={} snap={} positions={} render_us={}",
+                e.icons.len(),
+                e.layers.len(),
+                e.selected.len(),
+                e.focus.as_deref().unwrap_or("-"),
+                e.arr.snap,
+                e.arr.positions.len(),
+                e.last_render_us
+            )
+        })
+        .ok_or_else(off),
+        Some("key") => {
+            let raw = parts.get(1).copied().unwrap_or("");
+            let vk = match raw.strip_prefix("0x") {
+                Some(hex) => u16::from_str_radix(hex, 16).ok(),
+                None => raw.parse().ok(),
+            }
+            .ok_or("usage: key <vk> [ctrl] [shift]")?;
+            let ctrl = parts.contains(&"ctrl");
+            let shift = parts.contains(&"shift");
+            key(vk, ctrl, shift);
+            Ok("ok".into())
+        }
+        Some("band") => {
+            let (x0, y0, x1, y1) = (num(1)?, num(2)?, num(3)?, num(4)?);
+            with(|e| {
+                e.band = Some(Band {
+                    start: (x0, y0),
+                    current: (x0, y0),
+                    base: HashSet::new(),
+                });
+                e.band_update(x1, y1);
+                e.band_end();
+                e.selected.len().to_string()
+            })
+            .ok_or_else(off)
+        }
+        Some("click") => {
+            // click <x> <y> [ctrl]: selection logic of a click (no drag).
+            let (x, y) = (num(1)?, num(2)?);
+            let ctrl = parts.contains(&"ctrl");
+            with(|e| {
+                click_select(e, x, y, ctrl);
+                e.selected.len().to_string()
+            })
+            .ok_or_else(off)
+        }
+        Some("drag") => {
+            // drag <path> <x> <y>: move the icon (and the selection it is
+            // part of) so that its cell's top-left lands on (x, y).
+            let path = parts.get(1).ok_or("chemin manquant")?.to_lowercase();
+            let (x, y) = (num(2)?, num(3)?);
+            with(|e| {
+                let i = e.index_of(&path).ok_or("icône introuvable")?;
+                let r = e.spots[i].rect;
+                let items: Vec<(String, Rect)> = if e.selected.contains(&path) {
+                    e.selection()
+                        .iter()
+                        .map(|j| (e.keys[*j].clone(), e.spots[*j].rect))
+                        .collect()
+                } else {
+                    vec![(path.clone(), r)]
+                };
+                e.move_icons(&items, x - r.x, y - r.y);
+                Ok("ok".to_string())
+            })
+            .unwrap_or_else(|| Err(off()))
+        }
+        Some("drop-at") => {
+            // drop-at <x> <y>: as if files were dropped there from elsewhere.
+            let (x, y) = (num(1)?, num(2)?);
+            with(|e| {
+                e.incoming = Some(Incoming {
+                    x,
+                    y,
+                    known: e.keys.iter().cloned().collect(),
+                    placed: 0,
+                    at: Instant::now(),
+                });
+            })
+            .map(|_| "ok".to_string())
+            .ok_or_else(off)
+        }
+        Some("snap") => {
+            set_snap(parts.get(1) != Some(&"off"));
+            Ok("ok".into())
+        }
+        Some("arrange") => {
+            arrange();
+            Ok("ok".into())
+        }
+        Some("rename") => {
+            // rename <path>|<new name>
+            let rest = args.trim_start().strip_prefix("rename").unwrap_or("").trim();
+            let (path, name) = rest.split_once('|').ok_or("usage: rename <chemin>|<nom>")?;
+            rename_to(path.trim(), name.trim())
+        }
+        Some("ole-drop") => {
+            // ole-drop <x> <y> self|ext <path>: a real OLE drop on the
+            // layer's drop target, with a shell data object (no mouse).
+            let (x, y) = (num(1)?, num(2)?);
+            let own = parts.get(3) == Some(&"self");
+            let path = parts.get(4..).map(|p| p.join(" ")).unwrap_or_default();
+            ole_drop(x, y, own, &path)
+        }
+        Some("wallpaper-check") => {
+            check_wallpaper();
+            Ok("ok".into())
+        }
+        Some("displays") => Ok(super::monitors::displays()
+            .iter()
+            .map(|d| format!("{} {:?} work={:?} dpi={} primary={}", d.device, d.rect, d.work, d.dpi, d.primary))
+            .collect::<Vec<_>>()
+            .join("\n")),
+        _ => Err("usage: layer-ctl spots|stats|key <vk> [ctrl] [shift]|band x0 y0 x1 y1|click x y [ctrl]|drag <path> x y|drop-at x y|snap on|off|arrange|rename <path>|<name>|wallpaper-check|displays".into()),
+    }
+}
+
+/// Automation: drive a layer drop target like OLE does during a drag.
+fn ole_drop(x: i32, y: i32, own: bool, path: &str) -> Result<String, String> {
+    use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_LINK};
+    let (hwnd, dir, item) = with(|e| {
+        let li = placement::screen_at(&e.screens(), x, y);
+        let key = path.to_lowercase();
+        let item = e.index_of(&key).map(|i| (key, e.spots[i].rect));
+        (e.layers[li].hwnd, e.dirs[0].clone(), item)
+    })
+    .ok_or("desktop layer off")?;
+    let data = data_object(&[path.to_string()]).ok_or("objet de données impossible")?;
+    let target: IDropTarget = LayerDrop {
+        inner: folder_drop_target(hwnd, &dir),
+        own: Cell::new(false),
+    }
+    .into();
+    if own {
+        let (key, r) = item.ok_or("icône introuvable sur le calque")?;
+        SELF_DRAG.with(|d| *d.borrow_mut() = Some(((r.x + 10, r.y + 10), vec![(key, r)])));
+    }
+    let allowed = if own {
+        DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK
+    } else {
+        DROPEFFECT_COPY
+    };
+    let keys = MODIFIERKEYS_FLAGS(1); // MK_LBUTTON
+    let pt = POINTL { x, y };
+    let r = unsafe {
+        let mut e = allowed;
+        target
+            .DragEnter(&data, keys, pt, &mut e)
+            .and_then(|_| {
+                e = allowed;
+                target.DragOver(keys, pt, &mut e)
+            })
+            .and_then(|_| {
+                e = allowed;
+                target.Drop(&data, keys, pt, &mut e)
+            })
+            .map(|_| e)
+    };
+    SELF_DRAG.with(|d| *d.borrow_mut() = None);
+    r.map(|e| format!("effect {}", e.0))
+        .map_err(|e| e.to_string())
+}
+
+/// Selection change of a click at a screen point (button down, no drag).
+fn click_select(e: &mut Engine, x: i32, y: i32, ctrl: bool) -> Option<usize> {
+    let hit = e.hit(x, y);
+    match hit {
+        Some(i) => {
+            let key = e.keys[i].clone();
+            let mut sel = if ctrl {
+                e.selected.clone()
+            } else if e.selected.contains(&key) {
+                // Keep a multiple selection: it may be dragged.
+                e.selected.clone()
+            } else {
+                HashSet::new()
+            };
+            if ctrl && sel.contains(&key) {
+                sel.remove(&key);
+            } else {
+                sel.insert(key.clone());
+            }
+            e.select(sel, Some(key));
+        }
+        None => {
+            if !ctrl {
+                let focus = e.focus.clone();
+                e.select(HashSet::new(), focus);
+            }
+        }
+    }
+    hit
 }
 
 // --- UI Automation ----------------------------------------------------------
 
 fn uia_nodes(hwnd: HWND) -> Vec<uia::Node> {
     with(|e| {
-        let Some(l) = e.layer_of(hwnd) else {
+        let Some(li) = e.layers.iter().position(|l| l.hwnd == hwnd) else {
             return Vec::new();
         };
-        if !l.primary {
-            return Vec::new();
-        }
-        let Some(g) = e.grid() else {
-            return Vec::new();
-        };
-        e.icons
-            .iter()
-            .take(g.capacity())
-            .enumerate()
-            .map(|(i, icon)| {
-                let c = g.cell(i);
+        let (ox, oy) = (e.layers[li].rect.x, e.layers[li].rect.y);
+        (0..e.icons.len())
+            .filter(|i| e.spots.get(*i).is_some_and(|s| s.screen == li))
+            .map(|i| {
+                let icon = &e.icons[i];
+                let r = e.spots[i].rect;
                 uia::Node {
                     key: i as i32,
                     id: format!("desktop-{i}"),
@@ -742,13 +1705,13 @@ fn uia_nodes(hwnd: HWND) -> Vec<uia::Node> {
                     },
                     control: windows::Win32::UI::Accessibility::UIA_ListItemControlTypeId,
                     rect: crate::render::design::metrics::RectF::new(
-                        c.x as f32,
-                        c.y as f32,
-                        (c.x + c.width) as f32,
-                        (c.y + c.height) as f32,
+                        (r.x - ox) as f32,
+                        (r.y - oy) as f32,
+                        (r.right() - ox) as f32,
+                        (r.bottom() - oy) as f32,
                     ),
-                    focusable: false,
-                    focused: false,
+                    focusable: true,
+                    focused: e.has_focus && e.focus.as_deref() == Some(e.keys[i].as_str()),
                     enabled: true,
                     kind: uia::Kind::Button,
                 }
@@ -758,10 +1721,18 @@ fn uia_nodes(hwnd: HWND) -> Vec<uia::Node> {
     .unwrap_or_default()
 }
 
-fn uia_act(_hwnd: HWND, key: i32, act: uia::Act) {
+fn uia_act(hwnd: HWND, key: i32, act: uia::Act) {
     let path = with(|e| e.icons.get(key as usize).map(|i| i.path.clone())).flatten();
-    if let (Some(p), uia::Act::Invoke) = (path, act) {
-        open(&p);
+    match (path, act) {
+        (Some(p), uia::Act::Invoke) => open(&p),
+        (Some(_), uia::Act::Focus) => {
+            activate(hwnd);
+            with(|e| {
+                let k = e.keys[key as usize].clone();
+                e.select([k.clone()].into_iter().collect(), Some(k));
+            });
+        }
+        _ => {}
     }
 }
 
@@ -776,6 +1747,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_ERASEBKGND => LRESULT(1),
+        // Alt+F4 on the focused layer must not destroy it.
+        WM_CLOSE => LRESULT(0),
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let hdc = BeginPaint(hwnd, &mut ps);
@@ -799,13 +1772,31 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             LRESULT(0)
         }
-        WM_MOUSEMOVE => {
-            let (x, y) = client_point(lparam);
+        WM_SETFOCUS | WM_KILLFOCUS => {
+            let on = msg == WM_SETFOCUS;
             with(|e| {
-                let h = e.hit(hwnd, x, y);
+                if e.has_focus != on {
+                    e.has_focus = on;
+                    if let Some(i) = e.focus.as_deref().and_then(|f| e.index_of(f)) {
+                        e.render_icons(&[i]);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            let (x, y) = screen_point(hwnd, lparam);
+            with(|e| {
+                if e.band.is_some() {
+                    e.band_update(x, y);
+                    return;
+                }
+                let h = e.hit(x, y);
                 if h != e.hover {
+                    let old = e.hover;
                     e.hover = h;
-                    e.render_all();
+                    let changed: Vec<usize> = old.into_iter().chain(h).collect();
+                    e.render_icons(&changed);
                 }
             });
             let mut tme = TRACKMOUSEEVENT {
@@ -819,56 +1810,101 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         0x02A3 /* WM_MOUSELEAVE */ => {
             with(|e| {
-                if e.hover.take().is_some() {
-                    e.render_all();
+                if let Some(h) = e.hover.take() {
+                    e.render_icons(&[h]);
                 }
             });
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
-            let (x, y) = client_point(lparam);
-            let path = with(|e| {
-                let hit = e.hit(hwnd, x, y);
-                let path = hit.and_then(|i| e.icons.get(i)).map(|i| i.path.clone());
-                if e.selected != path {
-                    e.selected = path.clone();
-                    e.render_all();
+            activate(hwnd);
+            let (x, y) = screen_point(hwnd, lparam);
+            let ctrl = wparam.0 & 0x0008 != 0; // MK_CONTROL
+            let before = with(|e| e.selected.clone()).unwrap_or_default();
+            let hit = with(|e| click_select(e, x, y, ctrl)).flatten();
+            match hit {
+                Some(i) => {
+                    let pt = POINT { x, y };
+                    let selected = with(|e| e.keys.get(i).is_some_and(|k| e.selected.contains(k))).unwrap_or(false);
+                    if selected && DragDetect(hwnd, pt).as_bool() {
+                        drag(hwnd, (x, y));
+                    } else if !ctrl {
+                        // A plain click on a member of a multiple selection
+                        // keeps only that icon.
+                        with(|e| {
+                            if let Some(k) = e.keys.get(i).cloned() {
+                                if before.len() > 1 {
+                                    e.select([k.clone()].into_iter().collect(), Some(k));
+                                }
+                            }
+                        });
+                    }
+
                 }
-                path
-            })
-            .flatten();
-            if let Some(path) = path {
-                let mut pt = POINT { x, y };
-                let _ = windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut pt);
-                if DragDetect(hwnd, pt).as_bool() {
-                    drag(hwnd, &path);
+                None => {
+                    // Rubber band from an empty spot.
+                    with(|e| {
+                        e.band = Some(Band {
+                            start: (x, y),
+                            current: (x, y),
+                            base: if ctrl { e.selected.clone() } else { HashSet::new() },
+                        });
+                    });
+                    SetCapture(hwnd);
                 }
             }
             LRESULT(0)
         }
+        WM_LBUTTONUP => {
+            if with(|e| e.band.is_some()).unwrap_or(false) {
+                let _ = ReleaseCapture();
+            }
+            LRESULT(0)
+        }
+        WM_CAPTURECHANGED => {
+            with(|e| e.band_end());
+            LRESULT(0)
+        }
         WM_LBUTTONDBLCLK => {
-            let (x, y) = client_point(lparam);
-            let path = with(|e| e.hit(hwnd, x, y).and_then(|i| e.icons.get(i)).map(|i| i.path.clone())).flatten();
+            let (x, y) = screen_point(hwnd, lparam);
+            let path = with(|e| e.hit(x, y).map(|i| e.icons[i].path.clone())).flatten();
             if let Some(p) = path {
                 open(&p);
             }
             LRESULT(0)
         }
+        WM_RBUTTONDOWN => {
+            activate(hwnd);
+            LRESULT(0)
+        }
         WM_RBUTTONUP => {
-            let (x, y) = client_point(lparam);
-            let icon = with(|e| {
-                let icon = e.hit(hwnd, x, y).and_then(|i| e.icons.get(i)).cloned();
-                let path = icon.as_ref().map(|i| i.path.clone());
-                if e.selected != path {
-                    e.selected = path;
-                    e.render_all();
+            let (x, y) = screen_point(hwnd, lparam);
+            with(|e| match e.hit(x, y) {
+                Some(i) => {
+                    let k = e.keys[i].clone();
+                    if !e.selected.contains(&k) {
+                        e.select([k.clone()].into_iter().collect(), Some(k));
+                    }
                 }
-                icon
-            })
-            .flatten();
-            match icon {
-                Some(i) => item_menu(i),
-                None => background_menu(),
+                None => {
+                    let focus = e.focus.clone();
+                    e.select(HashSet::new(), focus);
+                }
+            });
+            context_menu();
+            LRESULT(0)
+        }
+        WM_CONTEXTMENU => {
+            // Shift+F10 or the menu key.
+            context_menu();
+            LRESULT(0)
+        }
+        WM_KEYDOWN => {
+            let vk = wparam.0 as u16;
+            if vk == VK_APPS.0 || (vk == VK_F10.0 && pressed(VK_SHIFT)) {
+                context_menu();
+            } else {
+                key(vk, pressed(VK_CONTROL), pressed(VK_SHIFT));
             }
             LRESULT(0)
         }

@@ -34,6 +34,9 @@ pub fn grid(work: Rect, scale: f32) -> Grid {
     }
 }
 
+// Index-based helpers: the reference of the arranged (column-major) order,
+// checked by the tests; the layer itself places icons with `placement`.
+#[cfg(test)]
 impl Grid {
     /// Icons that fit on the screen (the rest is not shown).
     pub fn capacity(&self) -> usize {

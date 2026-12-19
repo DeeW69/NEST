@@ -89,7 +89,7 @@ complet à l'écran.
 | ContainerManager | `container::manager` (existant) | Containers et appartenance, persistance |
 | DesktopEngine | `desktop::engine` | Calque : une fenêtre par écran, cycle de vie, rendu, souris, menus, glisser-déposer, UIA, surveillance des dossiers Bureau |
 | DesktopIconProvider | `desktop::provider` | Contenu réel des dossiers Bureau (utilisateur + public), icônes système choisies dans Windows, réglages d'affichage d'Explorer, exclusion des éléments rangés, tri |
-| DesktopIconRenderer | `desktop::layout` + `desktop::engine` (rendu) | Grille du bureau (colonnes, DPI), dessin Direct2D des icônes et libellés |
+| DesktopIconRenderer | `desktop::layout` + `desktop::placement` + `desktop::engine` (rendu) | Grille par écran (DPI), positions libres ou alignées, placement automatique, repli d'un écran absent ; dessin Direct2D des icônes, libellés, sélection, focus et lasso |
 | (fond d'écran) | `desktop::wallpaper` | Image de Windows par écran (`IDesktopWallpaper`, puis réglages classiques, puis copie transcodée, puis couleur) décodée par WIC |
 | FileSystemResolver | `shell::fsref` (existant) | Identité des originaux, suivi des déplacements, opérations disque explicites |
 | ShellIntegration | `desktop::integration` (existant) | Ancrage au-dessus de la fenêtre de bureau du shell, quel qu'il soit ; `TaskbarCreated` |
@@ -107,17 +107,100 @@ Le calque est **désactivé par défaut** : zone de notification › « Bureau N
 masquer les icônes rangées ». Préférence enregistrée dans `containers.json`
 (`preferences.desktop_layer`).
 
-## Limites du prototype
+## Stabilisation (lots 2 et 3) : icônes libres et multi-écran
 
-- Disposition automatique en colonnes seulement : pas de placement libre ni de
-  positions mémorisées ; au-delà de la capacité de l'écran, les icônes ne sont pas
-  affichées.
-- Pas de focus clavier, de sélection multiple ni de lasso, pas de renommage en
-  place, pas de sous-menu « Nouveau » ; menu contextuel propre à NEST (Ouvrir,
-  Ranger dans un container, Copier le chemin, Ouvrir l'emplacement, Propriétés),
-  pas le menu complet du shell.
-- Icônes sur l'écran principal seulement ; les autres écrans montrent le fond.
-- Fond animé (Wallpaper Engine, vidéo) et éléments dessinés par le shell sur son
-  bureau : recouverts tant que le calque est actif.
-- Non testé sous Explorer.exe sur ce poste (le shell est WinRust ; lancer Explorer
-  comme shell aurait perturbé la session). Le calque s'ancre comme les containers.
+**Positions.** Chaque icône peut être posée librement. Sa position est enregistrée
+dans `desktop-layout.json` (dossier de données NEST, écriture atomique, jamais dans
+les dossiers Bureau) sous la forme : nom de périphérique de l'écran
+(`\\.\DISPLAY1`) + décalage en DIP depuis le coin de la zone de travail. Elle
+survit donc aux changements de DPI et de résolution (une position hors de l'écran
+est ramenée dans la zone de travail). Clé : chemin en minuscules (ou nom d'analyse
+`::{CLSID}` d'une icône système) ; un renommage par NEST déplace la clé.
+
+**Grille.** « Aligner les icônes sur la grille » (activé par défaut, menu du fond) :
+la position est arrondie à la cellule la plus proche et deux icônes ne partagent
+jamais une cellule (cellule libre la plus proche). Désactivé : la position est
+gardée au pixel près. « Réorganiser les icônes » efface les positions : retour aux
+colonnes.
+
+**Placement automatique.** Une icône sans position (nouvelle, ou dont l'écran est
+absent) prend la première cellule libre, colonne par colonne, écran principal
+d'abord puis les autres. Une icône déposée sur le calque depuis un autre
+emplacement, ou sortie d'un container en la relâchant sur le calque, est placée au
+point de dépôt.
+
+**Écran débranché.** Les icônes d'un écran absent sont placées comme des nouvelles
+sur les écrans présents, **sans effacer leur position enregistrée** : elles
+reviennent quand l'écran revient. Toute icône reçoit toujours une place dans une
+zone de travail visible (au pire superposée à la dernière cellule de l'écran
+principal quand tout est plein) : aucune ne devient inaccessible.
+`WM_DISPLAYCHANGE` / `SPI_SETWORKAREA` reconstruisent les fenêtres (une par
+écran, coordonnées négatives comprises, DPI de chaque écran) et recalculent les
+places. La logique est pure (`desktop::placement`) et testée avec des écrans
+synthétiques : coordonnées négatives, DPI mixtes, écran absent puis revenu,
+changement d'écran principal, débordement.
+
+**Sélection et clavier.** Clic (sélection simple), Ctrl+clic (ajoute / retire),
+lasso depuis une zone vide (Ctrl : ajoute à la sélection), Ctrl+A, Échap. Un clic
+donne le focus clavier au calque (`SetForegroundWindow`, ordre Z inchangé : le
+calque continue de refuser tout changement d'ordre qui ne vient pas de NEST ;
+`WS_EX_TOOLWINDOW` le garde hors d'Alt+Tab). Flèches : icône voisine dans la
+direction (géométrique, comme Explorer) ; Maj+flèche étend, Ctrl+flèche déplace le
+focus seul, Ctrl+Espace bascule ; Début / Fin ; Entrée ouvre la sélection
+(confirmation au-delà de 15) ; F2 renomme ; F5 actualise ; Maj+F10 ou touche Menu
+ouvre le menu. Alt+F4 sur le calque est ignoré. **Suppr ne fait rien** : NEST ne
+supprime aucun fichier depuis le bureau.
+
+**Renommer (F2).** Boîte de saisie NEST, puis renommage sur le disque du fichier ou
+dossier, refusé si le nom existe déjà (rien n'est écrasé) ; les éléments de
+container qui le référencent, la position et la sélection suivent. Une icône
+système ne se renomme pas.
+
+**Glisser-déposer.** Glisser une ou plusieurs icônes *sur le calque* : simple
+repositionnement (la cible du calque répond « aucun effet » : aucun fichier n'est
+touché). Vers un container : référence ajoutée (D11). Vers un dossier ou une
+application : glisser du shell, la cible décide ; NEST ne supprime jamais après un
+glisser. Depuis un container, relâcher un élément du bureau sur le calque : il
+quitte le container (organisation visuelle seulement, D16) et apparaît au point de
+relâchement. Déposer un fichier venu d'ailleurs : confié à la cible du dossier
+Bureau (même résultat que sur le bureau Windows), l'icône apparaît au point de
+dépôt.
+
+**Menus.** Icône(s) : Ouvrir (ou « Ouvrir les N éléments »), Ranger dans un
+container ›, Copier le chemin (tous les chemins), Ouvrir l'emplacement, Renommer,
+Propriétés (une seule icône pour ces trois derniers). Fond : Créer un container,
+Actualiser, Aligner les icônes sur la grille, Réorganiser les icônes, Paramètres
+d'affichage, Personnaliser, Désactiver le bureau NEST.
+
+**Rendu.** Seuls les écrans concernés sont redessinés (survol, sélection, focus,
+lasso) ; les icônes sont extraites à la taille du DPI de leur écran.
+
+## Étude graphique (lot 4)
+
+| Sujet | État | Détail |
+|---|---|---|
+| Fond d'écran par écran | ✅ pris en charge | `IDesktopWallpaper::GetWallpaper` par écran, mode d'ajustement, couleur de fond ; « Étendre » (Span) composé sur l'écran virtuel |
+| Diaporama Windows | ✅ pris en charge (non vérifié en réel) | Windows ne diffuse pas toujours `WM_SETTINGCHANGE` à chaque image : une **empreinte peu coûteuse** (valeurs du registre + dates des copies `Transcoded*` du thème, sans appel COM ni décodage) est comparée à chaque changement de premier plan et au réveil ; recomposition seulement si elle a changé |
+| Changement de fond dynamique | ✅ | `SPI_SETDESKWALLPAPER` reçu par les fenêtres du calque, plus l'empreinte ci-dessus |
+| Fonds animés (vidéo, Wallpaper Engine, Lively…) | ❌ non pris en charge | ces outils dessinent dans une fenêtre placée **sous** la fenêtre de bureau du shell (`WorkerW`) ; le calque opaque les recouvre. Les afficher demanderait soit de lire leur image en continu (capture d'écran permanente : coût CPU/GPU, fragile), soit un calque transparent (ci-dessous). Volontairement non implémenté |
+| Rendu transparent sans les icônes natives | ⚠️ faisable seulement sous condition, non implémenté | un calque transparent laisserait voir les icônes du shell dessous. Il n'est utilisable que si le shell masque lui-même ses icônes : sous Explorer, « Afficher les icônes du bureau » désactivé (`HideIcons`), réglage de l'utilisateur que NEST ne doit pas modifier ; sous WinRust, aucun réglage équivalent connu. De plus, un pixel d'alpha 0 dans une fenêtre en couches laisse passer les clics : il faudrait un alpha minimal de 1, et le shell recevrait quand même ses propres raccourcis clavier. Non testable sur ce poste (WinRust), donc non implémenté : le calque reste opaque, ce qui est la seule façon de garantir qu'aucune icône rangée ne transparaît |
+
+Conclusion : le mode opaque est conservé. Un mode « transparent » ne serait
+envisageable que comme option explicite, sous Explorer, quand l'utilisateur a
+lui-même masqué les icônes du bureau, et après validation sur un vrai Explorer.
+
+## Limites
+
+- Pas de sous-menu « Nouveau » ni du menu complet du shell ; pas de renommage
+  « en place » (boîte de saisie NEST) ; pas de Maj+clic pour une plage.
+- Glisser plusieurs icônes vers l'extérieur : si le shell refuse un objet de
+  données commun (éléments du Bureau utilisateur et du Bureau public mélangés),
+  seule la première est glissée.
+- Copier sur le calque avec Ctrl (dupliquer un fichier comme sur le bureau
+  Windows) : non ; un glisser sur le calque ne fait que repositionner.
+- Positions associées au nom de périphérique Windows (`\\.\DISPLAYn`) : si Windows
+  renumérote les écrans, les icônes concernées sont replacées automatiquement
+  (positions conservées pour le nom d'origine).
+- Fonds animés recouverts (voir l'étude graphique).
+- Non testé sous Explorer.exe, sur deux écrans réels, ni au Narrateur sur ce poste :
+  procédure manuelle dans [TEST-DESKTOP-ENGINE.md](TEST-DESKTOP-ENGINE.md).

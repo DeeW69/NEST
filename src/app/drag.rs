@@ -137,7 +137,19 @@ impl App {
                 let (tx, ty) = self.views.get(&t).map_or((0, 0), |v| window_origin(v.hwnd));
                 (t, sx - tx, sy - ty)
             });
+            let over_nothing = target.is_none();
             self.drag_over(target);
+            if over_nothing
+                && self.desktop_layer
+                && self.drag_has_desktop_items()
+                && crate::desktop::engine::layer_at(sx, sy)
+            {
+                unsafe {
+                    if let Ok(c) = LoadCursorW(None, IDC_ARROW) {
+                        SetCursor(c);
+                    }
+                }
+            }
             return true;
         }
         // Not dragging yet: start past the system threshold.
@@ -215,9 +227,28 @@ impl App {
     }
 
     /// Button released: drop on the target cell (move or swap).
-    pub(super) fn drag_finish(&mut self, _id: ContainerId, _x: i32, _y: i32) -> Option<Action> {
+    pub(super) fn drag_finish(&mut self, id: ContainerId, x: i32, y: i32) -> Option<Action> {
         let drag = self.drag.as_ref().filter(|d| d.active)?;
         let target = drag.target;
+        if target.is_none() && self.desktop_layer {
+            // Released over the NEST desktop layer: desktop items leave the
+            // container and appear there (visual only, no file moves).
+            let (ox, oy) = self
+                .views
+                .get(&id)
+                .map_or((0, 0), |v| window_origin(v.hwnd));
+            let (sx, sy) = (ox + x, oy + y);
+            if crate::desktop::engine::layer_at(sx, sy) {
+                let (src, items) = (drag.source, drag.items.clone());
+                if self.items_to_desktop(src, &items, sx, sy) > 0 {
+                    self.drag = None;
+                    unsafe {
+                        let _ = ReleaseCapture();
+                    }
+                    return None;
+                }
+            }
+        }
         let slot =
             target.and_then(|t| self.views.get(&t).and_then(|v| v.drop).and_then(|f| f.slot));
         self.drag_drop(target, slot);
@@ -260,6 +291,63 @@ impl App {
         moved
     }
 
+    fn drag_has_desktop_items(&self) -> bool {
+        let Some(d) = self.drag.as_ref() else {
+            return false;
+        };
+        let Some(c) = self.manager.get(d.source) else {
+            return false;
+        };
+        d.items
+            .iter()
+            .filter_map(|i| c.item(*i))
+            .any(|it| crate::desktop::engine::is_desktop_item(&it.target))
+    }
+
+    /// Container items put on the NEST desktop layer at a screen point: the
+    /// ones that are desktop items leave the container (visual only: the
+    /// files stay where they are) and their icons appear at that point.
+    pub(super) fn items_to_desktop(
+        &mut self,
+        src: ContainerId,
+        items: &[ItemId],
+        x: i32,
+        y: i32,
+    ) -> usize {
+        let Some(c) = self.manager.get(src) else {
+            return 0;
+        };
+        let ours: Vec<(ItemId, String)> = items
+            .iter()
+            .filter_map(|i| c.item(*i).map(|it| (*i, it.target.clone())))
+            .filter(|(_, t)| crate::desktop::engine::is_desktop_item(t))
+            .collect();
+        if ours.is_empty() {
+            return 0;
+        }
+        let targets: Vec<String> = ours.iter().map(|o| o.1.clone()).collect();
+        crate::desktop::engine::put_at(&targets, x, y);
+        let mut removed = Vec::new();
+        if let Some(c) = self.manager.get_mut(src) {
+            for (i, _) in &ours {
+                if let Some(it) = c.take_item(*i) {
+                    removed.push(it);
+                }
+            }
+        }
+        for item in &removed {
+            crate::shell::organize::restore_quietly(item);
+            tracing::info!(
+                "item {:?} taken from container {src} to the NEST desktop (original untouched)",
+                item.target
+            );
+        }
+        if let Some(v) = self.views.get_mut(&src) {
+            v.selection.clear();
+        }
+        self.update(src, |_| {});
+        removed.len()
+    }
     pub(super) fn drag_cancel(&mut self) {
         if let Some(drag) = self.drag.take() {
             if let Some(t) = drag.target {

@@ -38,6 +38,15 @@ impl Rect {
     pub const fn bottom(&self) -> i32 {
         self.y + self.height
     }
+
+    /// `other` lies entirely inside this rectangle.
+    #[cfg(test)]
+    pub const fn contains_rect(&self, other: Rect) -> bool {
+        other.x >= self.x
+            && other.y >= self.y
+            && other.right() <= self.right()
+            && other.bottom() <= self.bottom()
+    }
 }
 
 pub type ContainerId = u64;

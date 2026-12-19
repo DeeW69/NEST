@@ -72,6 +72,27 @@ versionnement [SemVer](https://semver.org/lang/fr/).
   container ou une application ; dépôt confié au dossier Bureau ; accessibilité UIA.
   Étude et matrice : `docs/DESKTOP-ENGINE.md` ; validation :
   `docs/VALIDATION-DESKTOP-ENGINE.md` (D17).
+- **Bureau NEST — stabilisation** (toujours désactivé par défaut) :
+  - icônes libres : déplacement à la souris, alignement facultatif sur la grille,
+    « Réorganiser les icônes », positions enregistrées par écran (nom de
+    périphérique + DIP) dans `desktop-layout.json` ;
+  - sélection simple et multiple (Ctrl+clic), lasso, Ctrl+A, Échap, navigation aux
+    flèches, Entrée, F2 (renommage sur le disque, jamais par-dessus un nom
+    existant), F5, Maj+F10 / touche Menu ; Suppr volontairement sans effet ;
+  - glisser plusieurs icônes ; glisser sur le calque ne fait que repositionner ;
+    un élément de container relâché sur le calque quitte le container et apparaît
+    au point de relâchement ; un fichier déposé depuis ailleurs apparaît au point
+    de dépôt ;
+  - menus adaptés à la sélection ; menu du fond avec la grille et la
+    réorganisation ;
+  - multi-écran : icônes sur tous les écrans, DPI propre à chaque écran,
+    coordonnées négatives ; écran débranché : icônes replacées sur les écrans
+    présents sans perdre leur position, qui revient avec l'écran ;
+  - fond d'écran : empreinte peu coûteuse vérifiée aux changements de premier plan
+    et au réveil (diaporamas) ; étude des fonds animés et du rendu transparent
+    (non retenus) dans `docs/DESKTOP-ENGINE.md` ;
+  - redessin limité aux écrans concernés ; temps du dernier rendu mesuré.
+  - Procédure de test manuel : `docs/TEST-DESKTOP-ENGINE.md`.
 ### Modifié
 - `desktop-filter.txt` devient une interface facultative pour un dessinateur de bureau
   tiers ; rien n'en dépend.

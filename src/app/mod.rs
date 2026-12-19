@@ -1365,6 +1365,11 @@ pub fn set_desktop_layer(on: bool) {
     });
 }
 
+/// Container items put on the NEST desktop layer at a screen point
+/// (automation; the mouse path goes through the internal drag).
+pub fn items_to_desktop(id: ContainerId, items: &[ItemId], x: i32, y: i32) -> usize {
+    with_app(|app| app.items_to_desktop(id, items, x, y)).unwrap_or(0)
+}
 pub fn desktop_layer_enabled() -> bool {
     with_app(|app| app.desktop_layer).unwrap_or(false)
 }
@@ -1538,6 +1543,8 @@ unsafe extern "system" fn main_wndproc(
                 app.restack();
             });
             crate::desktop::engine::show_pending();
+            // Wallpaper changed without a broadcast (slide show)? Cheap check.
+            crate::desktop::engine::check_wallpaper();
             // Explorer may finish its own reordering (Win+D) slightly later:
             // one deferred pass, then the timer is killed. No polling.
             let _ = SetTimer(hwnd, TIMER_RESTACK, 250, None);
@@ -1607,6 +1614,10 @@ unsafe extern "system" fn main_wndproc(
                 }
                 app.restack();
             });
+            if wparam.0 == TIMER_RESCUE {
+                // Resume, display change: the wallpaper may have changed.
+                crate::desktop::engine::check_wallpaper();
+            }
             LRESULT(0)
         }
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
