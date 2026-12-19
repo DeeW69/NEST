@@ -51,6 +51,58 @@ pub fn work_areas() -> Vec<MonitorArea> {
     areas
 }
 
+/// A connected display: whole area, work area, primary flag, effective DPI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Display {
+    pub rect: Rect,
+    pub work: Rect,
+    pub primary: bool,
+    pub dpi: u32,
+}
+
+/// Every connected display (physical pixels, per-monitor DPI aware).
+pub fn displays() -> Vec<Display> {
+    unsafe extern "system" fn callback(
+        monitor: HMONITOR,
+        _hdc: HDC,
+        _rect: *mut RECT,
+        data: LPARAM,
+    ) -> BOOL {
+        let out = &mut *(data.0 as *mut Vec<Display>);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(monitor, &mut info).as_bool() {
+            let (mut dx, mut dy) = (96u32, 96u32);
+            let _ = windows::Win32::UI::HiDpi::GetDpiForMonitor(
+                monitor,
+                windows::Win32::UI::HiDpi::MDT_EFFECTIVE_DPI,
+                &mut dx,
+                &mut dy,
+            );
+            out.push(Display {
+                rect: to_rect(&info.rcMonitor),
+                work: to_rect(&info.rcWork),
+                primary: info.dwFlags & MONITORINFOF_PRIMARY != 0,
+                dpi: dx.max(48),
+            });
+        }
+        TRUE
+    }
+
+    let mut out: Vec<Display> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(
+            HDC::default(),
+            None,
+            Some(callback),
+            LPARAM(&mut out as *mut _ as isize),
+        );
+    }
+    out
+}
+
 /// If the title bar of `rect` is not reachable on any monitor (less than
 /// `min_visible` pixels wide / tall visible), return a new position inside the
 /// primary work area (size kept, clamped to fit). Otherwise `None`.

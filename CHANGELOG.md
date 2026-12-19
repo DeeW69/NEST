@@ -63,7 +63,18 @@ versionnement [SemVer](https://semver.org/lang/fr/).
   qui dessine le bureau les retire des icônes libres. Écrit seulement s'il change,
   vidé quand NEST quitte, avec le PID de NEST. Voir `docs/ARCHITECTURE.md` (D16) et
   `docs/VALIDATION-DESKTOP.md`.
+- **Bureau NEST (prototype, désactivé par défaut)** : moteur de bureau autonome qui
+  dessine le fond d'écran de Windows et les icônes libres du bureau, sans celles
+  rangées dans un container, juste au-dessus du bureau du shell (Explorer, WinRust ou
+  autre) et sous les containers. Aucun changement du shell, des fichiers ni du
+  registre ; arrêt ou crash de NEST : le bureau du shell réapparaît, complet. Suit les
+  changements des dossiers Bureau, du fond d'écran et des écrans ; glisser vers un
+  container ou une application ; dépôt confié au dossier Bureau ; accessibilité UIA.
+  Étude et matrice : `docs/DESKTOP-ENGINE.md` ; validation :
+  `docs/VALIDATION-DESKTOP-ENGINE.md` (D17).
 ### Modifié
+- `desktop-filter.txt` devient une interface facultative pour un dessinateur de bureau
+  tiers ; rien n'en dépend.
 - « Ranger dans NEST (retirer du bureau)… » n'est plus proposé : un container ne
   déplace jamais de fichier (D16). Les raccourcis déjà rangés restent restaurables.
 - Toutes les `MessageBox` Windows et l'ancienne invite de saisie sont remplacées

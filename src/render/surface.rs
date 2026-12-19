@@ -160,6 +160,47 @@ impl Surface {
         Ok(())
     }
 
+    /// Draw a `w`×`h` frame with `f` over `base` (opaque premultiplied BGRA
+    /// of the same size, e.g. a wallpaper) instead of transparency.
+    pub fn draw_over(
+        &mut self,
+        w: i32,
+        h: i32,
+        base: &[u8],
+        f: impl FnOnce(&ID2D1RenderTarget, &mut BitmapCache),
+    ) -> Result<()> {
+        let (w, h) = (w.max(1), h.max(1));
+        self.ensure_dib(w, h)?;
+        let len = (w * h * 4) as usize;
+        if base.len() == len && !self.bits.is_null() {
+            unsafe { std::ptr::copy_nonoverlapping(base.as_ptr(), self.bits, len) };
+        }
+        let rt = self.render_target()?;
+        let rect = RECT {
+            left: 0,
+            top: 0,
+            right: w,
+            bottom: h,
+        };
+        unsafe {
+            rt.BindDC(self.dc, &rect)?;
+            rt.BeginDraw();
+            let base_rt: ID2D1RenderTarget = windows::core::Interface::cast(&rt)?;
+            let mut cache = BitmapCache {
+                rt: &base_rt,
+                map: &mut self.bitmaps,
+            };
+            f(&base_rt, &mut cache);
+            if let Err(e) = rt.EndDraw(None, None) {
+                tracing::warn!("EndDraw failed ({e}); render target recreated");
+                self.rt = None;
+                self.bitmaps.clear();
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
     /// Present the last frame on a layered window (size must match the window).
     pub fn present(&self, hwnd: HWND) -> Result<()> {
         let size = SIZE {

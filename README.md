@@ -39,9 +39,11 @@ local, sans télémétrie, sans compte, sans droits administrateur.
   chemin, créer un vrai dossier, renommer sur le disque, envoyer à la Corbeille
   (distinct de « Retirer du container »).
 - Un container est une organisation visuelle : ajouter, retirer ou déplacer un
-  élément ne touche jamais au disque. NEST publie la liste des éléments du bureau
-  rangés dans un container (`desktop-filter.txt`) pour le programme qui dessine les
-  icônes du bureau.
+  élément ne touche jamais au disque.
+- Bureau NEST (facultatif, prototype) : NEST dessine lui-même le fond d'écran et les
+  icônes libres du bureau, sans celles rangées dans un container, au-dessus du bureau
+  de n'importe quel shell (Explorer, WinRust…) sans le modifier. Arrêt ou crash de
+  NEST : le bureau du shell réapparaît, complet.
 - Personnalisation : titre avec emojis, couleurs, opacité, bordure, rayon, ombre,
   disposition.
 - Interface : thème Système / Clair / Sombre (contraste élevé prioritaire), design
@@ -104,6 +106,8 @@ démonstration sont créés ; ensuite la configuration enregistrée est restaur�
 | Thème de l'interface (Système, Clair, Sombre) | paramètres d'un container, ou clic droit sur l'icône de notification |
 | Verrouiller, ordre, dupliquer, supprimer | clic droit sur le container |
 | Créer, tout afficher/masquer/minimiser/verrouiller, restaurer les raccourcis rangés, quitter | clic droit sur l'icône de notification |
+| Masquer les icônes rangées du bureau (bureau NEST) | clic droit sur l'icône de notification › Bureau NEST : masquer les icônes rangées |
+| Ranger une icône du bureau NEST | la glisser sur un container, ou clic droit › Ranger dans un container |
 
 Un élément de container est une **référence** vers un fichier ou dossier Windows réel,
 accessible par toutes les applications même quand NEST est arrêté. Le retirer, ou
@@ -112,10 +116,11 @@ d'origine ; seules les actions « … sur le disque » le modifient, après conf
 L'ancien mode Organisation n'est plus proposé ; les raccourcis qu'il avait rangés
 peuvent toujours être remis sur le bureau ([docs/PERSISTENCE.md](docs/PERSISTENCE.md)).
 
-Masquer l'icône libre d'un élément rangé dans un container revient au programme qui
-dessine le bureau : NEST ne cache ni ne déplace aucun fichier. Le bureau WinRust ne lit
-pas encore `desktop-filter.txt`, donc un tel élément y reste aussi visible comme icône
-libre (voir [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), D16).
+Sans le bureau NEST, un élément du bureau rangé dans un container reste aussi visible
+comme icône libre : NEST ne cache ni ne déplace aucun fichier. Avec le bureau NEST, il
+n'est plus dessiné parmi les icônes libres, et reste visible partout ailleurs
+(gestionnaires de fichiers, boîtes Ouvrir / Enregistrer, PowerShell). Voir
+[docs/DESKTOP-ENGINE.md](docs/DESKTOP-ENGINE.md) (D17).
 
 ## Données
 
@@ -160,6 +165,9 @@ listées dans `docs/VALIDATION-*.md` et ne sont pas automatisées.
 - Un original déplacé vers un autre volume, ou copié puis supprimé, n'est pas suivi
   automatiquement : il est signalé et se rattache en un clic.
 - Un container affiche ses éléments, pas le contenu des dossiers référencés.
+- Bureau NEST (prototype) : disposition automatique en colonnes, pas de clavier ni de
+  lasso, icônes sur l'écran principal seulement, fonds animés recouverts, environ
+  30 Mo de mémoire en plus ; pas encore testé sous Explorer.exe.
 - Testé sur Windows 11 uniquement à ce jour.
 
 ## Contribuer et sécurité

@@ -226,6 +226,39 @@ pub fn execute(line: &str) -> String {
             }
             None => Err("usage: launch <item>".into()),
         },
+        "layer" => match args.first().copied() {
+            // layer on|off|state: the NEST desktop layer (D17).
+            Some("on") => {
+                super::set_desktop_layer(true);
+                Ok(format!("layer {}", crate::desktop::engine::enabled()))
+            }
+            Some("off") => {
+                super::set_desktop_layer(false);
+                Ok(format!("layer {}", crate::desktop::engine::enabled()))
+            }
+            Some("state") => Ok(format!(
+                "layer {} windows={}",
+                crate::desktop::engine::enabled(),
+                crate::desktop::engine::hwnds()
+                    .iter()
+                    .map(|h| format!("{}", h.0 as isize))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            )),
+            _ => Err("usage: layer on|off|state".into()),
+        },
+        "layer-items" => Ok(crate::desktop::engine::visible_items().join("\n")),
+        "layer-refresh" => {
+            crate::desktop::engine::refresh();
+            Ok("ok".into())
+        }
+        "layer-shot" => {
+            if rest.is_empty() {
+                Err("usage: layer-shot <path.bmp>".into())
+            } else {
+                crate::desktop::engine::snapshot(rest)
+            }
+        }
         "desktop-filter" => {
             // desktop-filter: the published list (paths only).
             let file = crate::shell::desktop_filter::path();

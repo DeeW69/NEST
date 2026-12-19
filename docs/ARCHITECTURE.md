@@ -38,6 +38,11 @@ src/
 │   ├── desktop_filter.rs   liste publiée des éléments du bureau rangés dans un container
 │   └── organize.rs         ancien mode Organisation (restauration seulement)
 ├── desktop/
+│   ├── engine.rs           bureau NEST facultatif : calque par écran, rendu, souris, UIA (D17)
+│   ├── provider.rs         icônes libres : dossiers Bureau, icônes système, exclusion des rangés
+│   ├── layout.rs           grille du bureau (colonnes, DPI, hit-test)
+│   ├── wallpaper.rs        fond d'écran de Windows composé par écran (WIC)
+│   ├── reg.rs              lecture seule du registre (réglages Explorer)
 │   ├── integration.rs      ancrage Z-order au bureau, mode compatibilité
 │   └── monitors.rs         écrans, repositionnement des containers inaccessibles
 └── system/
@@ -298,7 +303,42 @@ ailleurs) ; déplacer les fichiers (contraire au principe) ; écrire dans la
 configuration de WinRust (`desktop-icons.txt`, format privé d'un autre programme) ;
 redessiner tout le bureau dans NEST (doublon d'un composant existant, hors périmètre).
 
-**Limite actuelle.** Tant que le bureau WinRust ne lit pas `desktop-filter.txt`, un
+**Limite (levée par D17).** Tant que le bureau WinRust ne lit pas `desktop-filter.txt`, un
 élément du bureau rangé dans un container apparaît aussi comme icône libre. La
 modification relève de WinRust (lecture du fichier, filtrage au seul rendu du
 bureau, rechargement quand le fichier change).
+
+## D17 — Moteur de bureau autonome (calque NEST facultatif)
+
+**Décision.** NEST masque lui-même les icônes rangées, sans dépendre du shell : quand
+l'utilisateur l'active, NEST dessine le bureau — fond d'écran de Windows et icônes
+*libres* — dans une fenêtre par écran, posée juste au-dessus de la fenêtre de bureau
+du shell et sous les containers. Étude, matrice comparative et architecture :
+[DESKTOP-ENGINE.md](DESKTOP-ENGINE.md).
+
+**Pourquoi pas une action sur le bureau du shell.** Filtrer, vider ou recouvrir la vue
+d'icônes d'Explorer est propre à Explorer, non supporté ou dangereux après un crash
+(icônes perdues, icônes cachées encore sélectionnables). La vue de dossier de Windows
+hébergée par NEST (`IExplorerBrowser` + `IFolderFilter`) filtre bien mais ne peut pas
+afficher le fond d'écran (essai `examples/eb_probe.rs`).
+
+**Garanties.**
+
+- Le shell n'est jamais modifié : ni attribut, ni réglage, ni registre, ni
+  injection, ni fichier déplacé. Son bureau est seulement couvert.
+- Le calque n'existe que dans le processus NEST : arrêt, crash, désinstallation ou
+  échec de démarrage laissent le bureau du shell complet à l'écran. Rien à
+  restaurer ; la préférence seule est enregistrée.
+- Désactivé par défaut ; zone de notification › « Bureau NEST : masquer les icônes
+  rangées » ; menu du bureau › « Désactiver le bureau NEST ».
+- Fichiers lus seulement : contenu des dossiers Bureau (utilisateur et public),
+  réglages d'Explorer (fichiers cachés, extensions, icônes système), fond d'écran.
+- Aucun travail au repos : notifications de changement sur les dossiers Bureau
+  (un fil en attente), `WM_SETTINGCHANGE` pour le fond, `WM_DISPLAYCHANGE` pour les
+  écrans.
+- `desktop-filter.txt` (D16) reste publié pour un dessinateur de bureau tiers ; il
+  n'est requis par rien.
+
+**Limites.** Voir [DESKTOP-ENGINE.md](DESKTOP-ENGINE.md) (disposition automatique, pas de
+clavier, icônes sur l'écran principal, fonds animés recouverts, non testé sous
+Explorer.exe sur ce poste).

@@ -42,6 +42,13 @@ struct FileDto {
 #[serde(default)]
 pub struct Preferences {
     pub theme: ThemeMode,
+    /// NEST desktop layer (D17), off unless the user turns it on.
+    #[serde(skip_serializing_if = "is_false")]
+    pub desktop_layer: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -393,6 +400,7 @@ mod tests {
     fn preferences_round_trip_and_default_when_absent() {
         let prefs = Preferences {
             theme: ThemeMode::Light,
+            desktop_layer: true,
         };
         let text = to_json(&sample(), prefs);
         assert!(text.contains("\"theme\": \"light\""));

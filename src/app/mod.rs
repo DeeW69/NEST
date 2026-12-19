@@ -53,6 +53,10 @@ const WM_APP_TRAY: u32 = WM_APP + 1;
 const WM_APP_RESTACK: u32 = WM_APP + 2;
 /// Icons finished extracting on the worker thread.
 pub const WM_APP_ICONS_READY: u32 = WM_APP + 3;
+/// A desktop folder changed on disk (desktop layer watcher thread).
+pub const WM_APP_DESKTOP_CHANGED: u32 = WM_APP + 4;
+/// Turn the desktop layer on once the configuration is loaded.
+const WM_APP_DESKTOP_START: u32 = WM_APP + 5;
 
 const TIMER_RESTACK: usize = 1;
 const TIMER_RESCUE: usize = 2;
@@ -60,6 +64,10 @@ const TIMER_RESCUE: usize = 2;
 const TIMER_SAVE: usize = 3;
 /// One-shot check of the items' paths after an event (foreground change).
 const TIMER_PATHS: usize = 4;
+/// Debounced refresh of the desktop layer after a folder change.
+const TIMER_DESKTOP: usize = 5;
+/// Rebuild of the desktop layer after a display change.
+const TIMER_LAYOUT: usize = 6;
 const SAVE_DELAY_MS: u32 = 800;
 
 // Menu command ids.
@@ -88,6 +96,7 @@ mod cmd {
     pub const THEME_SYSTEM: u32 = 110;
     pub const THEME_LIGHT: u32 = 111;
     pub const THEME_DARK: u32 = 112;
+    pub const DESKTOP_LAYER: u32 = 113;
 }
 
 /// Work to do once the application state is released.
@@ -117,6 +126,8 @@ pub struct App {
     data_dir: std::path::PathBuf,
     /// Last save succeeded (required before any Organisation-mode move).
     persist_ok: bool,
+    /// Preference: NEST desktop layer on.
+    desktop_layer: bool,
 }
 
 thread_local! {
@@ -602,8 +613,18 @@ impl App {
             .z_order()
             .iter()
             .filter_map(|id| self.hwnd_of(*id))
+            .chain(crate::desktop::engine::hwnds())
             .collect();
         integration::restack(&hwnds, self.mode);
+    }
+
+    /// Lower-case targets of every container item (desktop layer).
+    fn members(&self) -> std::collections::HashSet<String> {
+        self.manager
+            .iter()
+            .flat_map(|c| c.items.iter())
+            .map(|i| i.target.to_lowercase())
+            .collect()
     }
 
     fn next_default_rect(&mut self) -> Rect {
@@ -839,6 +860,10 @@ impl App {
         unsafe {
             SetTimer(self.main, TIMER_SAVE, SAVE_DELAY_MS, None);
         }
+        // Membership may have changed: the desktop layer follows at once.
+        if self.desktop_layer {
+            crate::desktop::engine::set_members(self.members());
+        }
     }
 
     /// Containers as they must be persisted, front-most first. A container
@@ -890,6 +915,12 @@ impl App {
         let loaded = crate::storage::load(&self.data_dir);
         crate::render::theme::set_mode(loaded.preferences.theme);
         crate::ui::native_theme::apply_menus(crate::render::theme::current().kind);
+        if loaded.preferences.desktop_layer {
+            // Started from the message loop, once the state is released.
+            unsafe {
+                let _ = PostMessageW(self.main, WM_APP_DESKTOP_START, WPARAM(0), LPARAM(0));
+            }
+        }
         let mut containers = loaded.containers;
         let desktop = crate::shell::organize::desktop_dir();
         let repairs = crate::shell::organize::reconcile(
@@ -956,6 +987,7 @@ impl App {
         }
         let preferences = crate::storage::Preferences {
             theme: crate::render::theme::mode(),
+            desktop_layer: self.desktop_layer,
         };
         let json = crate::storage::to_json(&self.persisted_containers(), preferences);
         self.publish_desktop_filter(false);
@@ -1014,6 +1046,8 @@ impl App {
 
     fn shutdown(&mut self) {
         self.save_now();
+        // The shell's desktop shows every icon again.
+        crate::desktop::engine::stop();
         self.publish_desktop_filter(true);
         self.tray.remove();
         unsafe {
@@ -1292,6 +1326,58 @@ pub fn add_paths(
     .unwrap_or(0)
 }
 
+/// Re-apply the Z-order now (desktop layer creation); deferred if busy.
+pub fn restack_all() {
+    if with_app(|app| app.restack()).is_none() {
+        unsafe {
+            let _ = PostMessageW(main_hwnd(), WM_APP_RESTACK, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// "Créer un container" (tray, desktop layer menu).
+pub fn new_container() {
+    with_app(|app| app.create_container("📁 Nouveau container", None));
+}
+
+/// Turn the NEST desktop layer on or off (preference saved). If it cannot
+/// start, the shell's desktop simply stays visible.
+pub fn set_desktop_layer(on: bool) {
+    let mut ok = true;
+    if on {
+        let members = with_app(|app| app.members()).unwrap_or_default();
+        if let Err(e) = crate::desktop::engine::start(members) {
+            tracing::warn!("desktop layer not started: {e}");
+            ok = false;
+            if !automation::enabled() {
+                error(
+                    "Bureau NEST indisponible",
+                    &format!("{e}\n\nLe bureau Windows reste affiché, avec toutes ses icônes."),
+                );
+            }
+        }
+    } else {
+        crate::desktop::engine::stop();
+    }
+    with_app(|app| {
+        app.desktop_layer = on && ok;
+        app.schedule_save();
+    });
+}
+
+pub fn desktop_layer_enabled() -> bool {
+    with_app(|app| app.desktop_layer).unwrap_or(false)
+}
+
+pub(crate) fn write_bmp_pub(
+    path: &str,
+    w: i32,
+    h: i32,
+    px: &[u8],
+) -> std::result::Result<(), String> {
+    automation::write_bmp(path, w, h, px)
+}
+
 /// "Thème de l'interface" submenu (the current mode is checked).
 fn theme_menu() -> MenuEntry {
     let mode = theme::mode();
@@ -1360,6 +1446,11 @@ fn show_tray_menu() {
             )
         },
         MenuEntry::separator(),
+        MenuEntry::check(
+            cmd::DESKTOP_LAYER,
+            "Bureau NEST : masquer les icônes rangées",
+            desktop_layer_enabled(),
+        ),
         theme_menu(),
         MenuEntry::item(cmd::ABOUT, "À propos de NEST"),
         MenuEntry::separator(),
@@ -1379,6 +1470,7 @@ fn show_tray_menu() {
         cmd::THEME_SYSTEM => set_theme_mode(ThemeMode::System),
         cmd::THEME_LIGHT => set_theme_mode(ThemeMode::Light),
         cmd::THEME_DARK => set_theme_mode(ThemeMode::Dark),
+        cmd::DESKTOP_LAYER => set_desktop_layer(!desktop_layer_enabled()),
         cmd::RESTORE_ALL => {
             if crate::ui::dialog::confirm(
                 None,
@@ -1445,6 +1537,7 @@ unsafe extern "system" fn main_wndproc(
                 app.refresh_mode(foreground);
                 app.restack();
             });
+            crate::desktop::engine::show_pending();
             // Explorer may finish its own reordering (Win+D) slightly later:
             // one deferred pass, then the timer is killed. No polling.
             let _ = SetTimer(hwnd, TIMER_RESTACK, 250, None);
@@ -1453,7 +1546,26 @@ unsafe extern "system" fn main_wndproc(
             let _ = SetTimer(hwnd, TIMER_PATHS, 200, None);
             LRESULT(0)
         }
+        WM_APP_DESKTOP_START => {
+            set_desktop_layer(true);
+            LRESULT(0)
+        }
+        WM_APP_DESKTOP_CHANGED => {
+            let _ = SetTimer(hwnd, TIMER_DESKTOP, 150, None);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_DESKTOP => {
+            let _ = KillTimer(hwnd, TIMER_DESKTOP);
+            crate::desktop::engine::refresh();
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_LAYOUT => {
+            let _ = KillTimer(hwnd, TIMER_LAYOUT);
+            crate::desktop::engine::on_display_change();
+            LRESULT(0)
+        }
         WM_APP_ICONS_READY => {
+            crate::desktop::engine::on_icons_ready();
             with_app(|app| {
                 app.icons.collect();
                 for v in app.views.values_mut() {
@@ -1499,6 +1611,12 @@ unsafe extern "system" fn main_wndproc(
         }
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
             let _ = SetTimer(hwnd, TIMER_RESCUE, 500, None);
+            // Displays or work area (taskbar) changed: rebuild the layer.
+            if msg == WM_DISPLAYCHANGE
+                || wparam.0 as u32 == windows::Win32::UI::WindowsAndMessaging::SPI_SETWORKAREA.0
+            {
+                let _ = SetTimer(hwnd, TIMER_LAYOUT, 500, None);
+            }
             if msg == WM_SETTINGCHANGE {
                 // "ImmersiveColorSet" (app theme), SPI_SETHIGHCONTRAST and
                 // others: re-reading two registry values is cheap.
@@ -1570,6 +1688,7 @@ pub fn run() -> Result<()> {
             return Err(windows::core::Error::from_win32());
         }
         cwin::register_class(instance, small)?;
+        crate::desktop::engine::register_class(instance)?;
         crate::ui::register_classes(instance, big, small)?;
 
         // Hidden top-level window (not message-only: it must receive
@@ -1623,6 +1742,7 @@ pub fn run() -> Result<()> {
             drag: None,
             data_dir: crate::data_dir(),
             persist_ok: false,
+            desktop_layer: false,
         };
         MAIN_HWND.with(|c| c.set(main.0 as isize));
         TASKBAR_CREATED.with(|c| c.set(RegisterWindowMessageW(w!("TaskbarCreated"))));
