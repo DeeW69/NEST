@@ -1467,7 +1467,7 @@ fn rename(icon: &DesktopIcon) {
     }
 }
 
-fn item_menu(icons: Vec<DesktopIcon>) {
+fn item_menu(icons: Vec<DesktopIcon>, at: Option<(i32, i32)>) {
     let Some(first) = icons.first().cloned() else {
         return;
     };
@@ -1506,7 +1506,7 @@ fn item_menu(icons: Vec<DesktopIcon>) {
         entries.push(MenuEntry::separator());
         entries.push(MenuEntry::item(PROPERTIES, "Propriétés"));
     }
-    let Some(choice) = app::track_menu(&entries) else {
+    let Some(choice) = app::track_menu_at(&entries, at) else {
         return;
     };
     match choice {
@@ -1563,7 +1563,7 @@ pub fn arrange() {
     });
 }
 
-fn background_menu() {
+fn background_menu(at: Option<(i32, i32)>) {
     let snap = with(|e| e.arr.snap).unwrap_or(true);
     let entries = vec![
         MenuEntry::item(NEW_CONTAINER, "Créer un container"),
@@ -1577,7 +1577,7 @@ fn background_menu() {
         MenuEntry::separator(),
         MenuEntry::item(DISABLE, "Désactiver le bureau NEST"),
     ];
-    match app::track_menu(&entries) {
+    match app::track_menu_at(&entries, at) {
         Some(NEW_CONTAINER) => app::new_container(),
         Some(REFRESH) => refresh(),
         Some(SNAP) => set_snap(!snap),
@@ -1589,14 +1589,31 @@ fn background_menu() {
     }
 }
 
-/// Menu for the selection, or the background menu without one.
-fn context_menu() {
+/// Menu for the selection, or the background menu without one. `at`:
+/// screen point of a keyboard menu (`None`: at the cursor).
+fn context_menu(at: Option<(i32, i32)>) {
     let icons = selected_icons();
     if icons.is_empty() {
-        background_menu();
+        background_menu(at);
     } else {
-        item_menu(icons);
+        item_menu(icons, at);
     }
+}
+
+/// Where a keyboard menu (Shift+F10, Menu key) opens: the focused icon,
+/// like Explorer, else the top-left of the focused layer's work area.
+fn keyboard_menu_point(hwnd: HWND) -> Option<(i32, i32)> {
+    with(|e| {
+        let at_icon = e.focus.as_deref().and_then(|f| e.index_of(f)).map(|i| {
+            let r = e.spots[i].rect;
+            (r.x + r.width / 2, r.y + r.height / 2)
+        });
+        at_icon.or_else(|| {
+            e.layer_of(hwnd)
+                .map(|l| (l.screen.work.x + 24, l.screen.work.y + 24))
+        })
+    })
+    .flatten()
 }
 
 fn run_key_action(action: KeyAction) {
@@ -2115,18 +2132,23 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     e.select(HashSet::new(), focus);
                 }
             });
-            context_menu();
+            context_menu(None);
             LRESULT(0)
         }
         WM_CONTEXTMENU => {
-            // Shift+F10 or the menu key.
-            context_menu();
+            // Shift+F10 or the menu key (lParam -1), else a mouse point.
+            let at = if lparam.0 as i32 == -1 {
+                keyboard_menu_point(hwnd)
+            } else {
+                None
+            };
+            context_menu(at);
             LRESULT(0)
         }
         WM_KEYDOWN => {
             let vk = wparam.0 as u16;
             if vk == VK_APPS.0 || (vk == VK_F10.0 && pressed(VK_SHIFT)) {
-                context_menu();
+                context_menu(keyboard_menu_point(hwnd));
             } else {
                 key(vk, pressed(VK_CONTROL), pressed(VK_SHIFT));
             }

@@ -1152,11 +1152,23 @@ unsafe fn build_menu(entries: &[MenuEntry]) -> Option<HMENU> {
 /// Show a popup menu at the cursor; returns the chosen command. Must be called
 /// without the app state borrowed (modal loop).
 pub(crate) fn track_menu(entries: &[MenuEntry]) -> Option<u32> {
+    track_menu_at(entries, None)
+}
+
+/// [`track_menu`] at a screen point (keyboard menus: Shift+F10, Menu key)
+/// instead of the cursor.
+pub(crate) fn track_menu_at(entries: &[MenuEntry], at: Option<(i32, i32)>) -> Option<u32> {
     let main = main_hwnd();
     unsafe {
         let menu = build_menu(entries)?;
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
+        if let Some((x, y)) = at {
+            pt = POINT { x, y };
+        }
+        // Who had the keyboard before the menu (A4): the hidden main window
+        // must not keep it once the menu is closed.
+        let before = crate::ui::focus::Saved::now();
         // Required so the menu closes when clicking elsewhere (documented
         // TrackPopupMenu remark). The main window is hidden; containers keep
         // their place thanks to WM_WINDOWPOSCHANGING filtering.
@@ -1173,6 +1185,7 @@ pub(crate) fn track_menu(entries: &[MenuEntry]) -> Option<u32> {
         let _ = PostMessageW(main, WM_NULL, WPARAM(0), LPARAM(0));
         let _ = DestroyMenu(menu);
         let chosen = chosen.0 as u32;
+        before.restore(main, chosen != 0);
         (chosen != 0).then_some(chosen)
     }
 }

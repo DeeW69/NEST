@@ -426,3 +426,27 @@ déplacement appliqué est exactement point de dépôt − point d'appui.
 - Un dépôt refusé par un container (effet NONE) ne déplace jamais l'icône : OLE
   n'appelle alors que `DragLeave` ; le calque ne bouge une icône que lors d'un dépôt
   effectif sur lui-même.
+
+## D20 — Focus clavier rendu après un menu ou une boîte de dialogue (A4)
+
+**Constat (PC-CLI01, T31, reproduit 2 fois).** Après un menu ouvert par Maj+F10 et fermé
+par Échap, le premier plan reste sur `NEST.Main` (fenêtre cachée) : la touche Menu ne
+fait plus rien, les touches suivantes ne vont nulle part.
+
+**Cause.** `TrackPopupMenu` exige que la fenêtre propriétaire du menu soit au premier
+plan ; NEST y place sa fenêtre principale cachée (`SetForegroundWindow(main)`) et ne
+rendait jamais le premier plan.
+
+**Décision** (`ui::focus::Saved`, utilisé par chaque menu et par les boîtes de dialogue
+dont le propriétaire est caché) :
+
+- avant le menu ou la boîte : mémoriser la fenêtre au premier plan et le focus clavier ;
+- après : si la fenêtre cachée (ou la boîte) a toujours le premier plan, le rendre à
+  une fenêtre NEST du même fil (calque du bureau, paramètres) avec son focus, et à la
+  fenêtre d'un autre programme seulement si aucune commande n'a été choisie (une
+  commande peut ouvrir une fenêtre qui doit passer devant) ;
+- rien si une autre fenêtre a pris le premier plan entre-temps (clic ailleurs).
+
+La sélection des icônes n'est pas touchée. Les menus clavier (Maj+F10, touche Menu,
+`WM_CONTEXTMENU` avec lParam −1) s'ouvrent à l'icône qui a le focus, comme dans
+l'Explorateur, et non plus au curseur.

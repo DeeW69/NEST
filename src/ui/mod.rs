@@ -4,6 +4,7 @@
 //! open (text input, Win + . emoji panel, shortcuts), then give it back.
 
 pub mod dialog;
+pub mod focus;
 pub mod native_theme;
 pub mod picker;
 pub mod settings;

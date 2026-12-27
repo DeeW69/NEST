@@ -334,6 +334,8 @@ fn run(owner: Option<HWND>, spec: Spec) -> (bool, Option<String>) {
         tracing::error!("dialog: no graphics, answer is « cancel »");
         return (false, None);
     };
+    // Who had the keyboard (A4): given back when the dialog closes.
+    let before = super::focus::Saved::now();
     let hwnd = unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -456,6 +458,10 @@ fn run(owner: Option<HWND>, spec: Spec) -> (bool, Option<String>) {
         // (otherwise Windows activates some other window).
         if !automation && IsWindowVisible(owner).as_bool() {
             let _ = SetForegroundWindow(owner);
+        } else {
+            // Hidden owner (main window): back to the window that had the
+            // keyboard, e.g. the desktop layer after F2.
+            before.restore(hwnd, false);
         }
         if IsWindow(hwnd).as_bool() {
             let _ = DestroyWindow(hwnd);
