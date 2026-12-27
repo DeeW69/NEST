@@ -2,17 +2,36 @@
 
 **Your desktop. Your territory.**
 
-NEST organise le bureau Windows en containers natifs, libres et superposables, qui
-regroupent applications, raccourcis, fichiers et dossiers. 100 % Rust, Win32 natif,
-local, sans télémétrie, sans compte, sans droits administrateur.
+[![CI](https://github.com/DeeW69/NEST/actions/workflows/ci.yml/badge.svg)](https://github.com/DeeW69/NEST/actions/workflows/ci.yml)
+![Windows 10 et 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
+[![Licence MIT](https://img.shields.io/badge/licence-MIT-green)](LICENSE)
 
-> État : **V0.2.0 — Functional Desktop Containers**, plus les travaux « UI Refinement
-> & Adaptive Theme Engine » non encore publiés (section « Non publié » du
-> [CHANGELOG.md](CHANGELOG.md)). Fonctionnalités vérifiées automatiquement sur une
-> instance isolée ; les tests manuels (souris, clavier, Narrateur, vrai bureau)
-> restent à effectuer : voir [docs/VALIDATION-V0.2.md](docs/VALIDATION-V0.2.md) et
-> [docs/VALIDATION-UI.md](docs/VALIDATION-UI.md). Projet en développement, pas encore
-> de version stable. Feuille de route : [docs/ROADMAP.md](docs/ROADMAP.md).
+Un bureau qui vous ressemble : posez des containers où vous voulez, glissez-y vos
+raccourcis, fichiers et dossiers, puis retrouvez-les sans fouiller dans une pile
+d’icônes. NEST tourne localement sur Windows, en Rust et Win32 natif, sans compte,
+sans télémétrie et sans droits administrateur.
+
+**Les fichiers restent à leur place.** Un container conserve des références :
+ajouter ou retirer une icône ne déplace ni ne supprime son original.
+
+## Découvrir NEST
+
+| Organiser | Personnaliser | Garder le contrôle |
+|---|---|---|
+| Déplacer, superposer et minimiser des containers indépendants. | Choisir la grille, les couleurs, l’opacité, les titres et le thème. | Retrouver un élément déplacé, restaurer sa configuration et quitter sans modifier le shell. |
+
+Le [bureau NEST](docs/DESKTOP-ENGINE.md) est une option expérimentale : il affiche
+le fond d’écran et les icônes libres, sans les doublons déjà rangés dans les
+containers. Il est désactivé par défaut.
+
+**Pour commencer :** [compiler et lancer](#compiler-et-lancer) ·
+[gestes essentiels](#utilisation) · [limitations](#limitations-connues) ·
+[feuille de route](docs/ROADMAP.md) · [changements](CHANGELOG.md)
+
+> État : **v0.3.0-alpha.1 — préversion**. Les tests automatisés couvrent le code et
+> une instance isolée ; les gestes réels (souris, clavier, Narrateur, multi-écran)
+> restent à valider avant une version stable. Voir [les validations](docs/VALIDATION-V0.2.md),
+> [l’interface](docs/VALIDATION-UI.md) et [la feuille de route](docs/ROADMAP.md).
 
 ## Objectifs
 
@@ -77,6 +96,10 @@ Décisions techniques : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ; interface
   Studio (éditeur de liens MSVC).
 
 ## Compiler et lancer
+
+La [préversion Windows x64](https://github.com/DeeW69/NEST/releases/tag/v0.3.0-alpha.1)
+fournit une archive portable. Décompressez-la, puis lancez `nest.exe`.
+Pour compiler le projet depuis les sources :
 
 ```powershell
 cargo build --release
@@ -177,6 +200,10 @@ listées dans `docs/VALIDATION-*.md` et ne sont pas automatisées.
 ## Contribuer et sécurité
 
 [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md).
+
+## Licence
+
+NEST est distribué sous [licence MIT](LICENSE).
 
 Autres documents : GRID [docs/GRID.md](docs/GRID.md) · glisser-déposer
 [docs/DRAGDROP.md](docs/DRAGDROP.md) · persistance

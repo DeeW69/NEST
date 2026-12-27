@@ -5,6 +5,8 @@ versionnement [SemVer](https://semver.org/lang/fr/).
 
 ## [Non publié]
 
+## [0.3.0-alpha.1] — 2026-12-27 — Préversion
+
 ### Ajouté
 - **Design system** (`render/design/`) : tokens, palettes, typographie, échelle DPI,
   `Painter` partagé et composants (bouton, interrupteur, curseur, champ, sélecteur de

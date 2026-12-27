@@ -26,7 +26,6 @@ containers.json.bak
 .vscode/
 .idea/
 *.code-workspace
-.claude/settings.local.json
 
 # Windows
 Thumbs.db
