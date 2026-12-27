@@ -16,18 +16,19 @@ use windows::Win32::UI::Controls::{
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_CONTROL, VK_SHIFT,
+    GetKeyState, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_APPS, VK_CONTROL, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetWindowLongPtrW, GetWindowRect, LoadCursorW, PostMessageW,
     RegisterClassExW, SendMessageW, SetWindowLongPtrW, SetWindowPos, CREATESTRUCTW, CS_DBLCLKS,
     CW_USEDEFAULT, GWLP_USERDATA, HICON, HTCAPTION, HTCLIENT, HTNOWHERE, IDC_ARROW, MA_NOACTIVATE,
     MINMAXINFO, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WINDOWPOS, WM_APP,
-    WM_CAPTURECHANGED, WM_DPICHANGED, WM_GETMINMAXINFO, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY,
-    WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING, WNDCLASSEXW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_CAPTURECHANGED, WM_CLOSE, WM_CONTEXTMENU, WM_DPICHANGED, WM_GETMINMAXINFO, WM_GETOBJECT,
+    WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
+    WM_NCLBUTTONDOWN, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS,
+    WM_TIMER, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING, WNDCLASSEXW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use super::geometry::{Bounds, Hit, Metrics};
@@ -287,8 +288,35 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_NCDESTROY => {
             PENDING.with(|p| p.borrow_mut().remove(&(hwnd.0 as isize)));
+            crate::ui::uia::on_destroy(hwnd);
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
+        // --- screen readers and keyboard (LOT 6) ---
+        WM_GETOBJECT => {
+            crate::ui::uia::on_get_object(hwnd, wparam, lparam, &app::access::CONTAINER_UIA)
+                .unwrap_or_else(|| DefWindowProcW(hwnd, msg, wparam, lparam))
+        }
+        crate::ui::uia::WM_UIA_ACT => {
+            crate::ui::uia::run_pending(hwnd, &app::access::CONTAINER_UIA);
+            LRESULT(0)
+        }
+        WM_SETFOCUS | WM_KILLFOCUS => {
+            app::access::on_focus(id_of(hwnd), msg == WM_SETFOCUS);
+            LRESULT(0)
+        }
+        WM_KEYDOWN => {
+            let (ctrl, shift) = modifiers();
+            app::access::on_key(id_of(hwnd), wparam.0 as u16, ctrl, shift);
+            LRESULT(0)
+        }
+        WM_CONTEXTMENU if lparam.0 as i32 == -1 => {
+            // Shift+F10 or the Menu key: menu of the focused item.
+            let (ctrl, _) = modifiers();
+            app::access::on_key(id_of(hwnd), VK_APPS.0, ctrl, false);
+            LRESULT(0)
+        }
+        // Alt+F4 on a focused container must not destroy it.
+        WM_CLOSE => LRESULT(0),
         WM_NEST_RENDER => {
             PENDING.with(|p| p.borrow_mut().remove(&(hwnd.0 as isize)));
             app::render(id_of(hwnd));

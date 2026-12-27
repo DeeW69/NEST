@@ -57,7 +57,7 @@ use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     DragDetect, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE,
     TRACKMOUSEEVENT, VIRTUAL_KEY, VK_A, VK_APPS, VK_CONTROL, VK_DOWN, VK_END, VK_ESCAPE, VK_F10,
-    VK_F2, VK_F5, VK_HOME, VK_LEFT, VK_N, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_UP,
+    VK_F2, VK_F5, VK_F6, VK_HOME, VK_LEFT, VK_N, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -1100,6 +1100,7 @@ impl Engine {
                 None
             }
             VK_N if ctrl && shift => Some(KeyAction::NewFolder),
+            VK_F6 => Some(KeyAction::NextPane(shift)),
             VK_RETURN => Some(KeyAction::Open),
             VK_F2 => Some(KeyAction::Rename),
             VK_F5 => Some(KeyAction::Refresh),
@@ -1113,6 +1114,8 @@ enum KeyAction {
     Rename,
     Refresh,
     NewFolder,
+    /// F6 / Shift+F6: keyboard to the containers (LOT 6).
+    NextPane(bool),
 }
 
 /// Drop target of a layer: icons dragged from the layer itself are only
@@ -1745,6 +1748,7 @@ fn run_key_action(action: KeyAction) {
             }
         }
         KeyAction::Refresh => refresh(),
+        KeyAction::NextPane(back) => app::access::next_pane(None, back),
         KeyAction::NewFolder => {
             // At the cursor when it is over the layer, else the first free cell.
             let mut pt = POINT::default();
@@ -1777,6 +1781,31 @@ fn screen_point(hwnd: HWND, lparam: LPARAM) -> (i32, i32) {
 
 fn pressed(vk: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(vk.0 as i32) < 0 }
+}
+
+/// Give the keyboard to the NEST desktop (Escape or F6 from a container):
+/// the layer showing the focused icon, else the primary one. `false` when
+/// the layer is off.
+pub fn take_keyboard() -> bool {
+    let hwnd = with(|e| {
+        let by_focus = e
+            .focus
+            .as_deref()
+            .and_then(|f| e.index_of(f))
+            .and_then(|i| e.layers.get(e.spots[i].screen));
+        by_focus
+            .or_else(|| e.layers.iter().find(|l| l.screen.primary))
+            .map(|l| l.hwnd)
+    })
+    .flatten();
+    match hwnd {
+        Some(h) => {
+            activate(h);
+            with(|e| e.uia_focus());
+            true
+        }
+        None => false,
+    }
 }
 
 /// Take the keyboard focus (click on the layer). The Z-order does not
@@ -2095,7 +2124,17 @@ fn uia_nodes(hwnd: HWND) -> Vec<uia::Node> {
                     focusable: true,
                     focused: e.has_focus && e.focus.as_deref() == Some(e.keys[i].as_str()),
                     enabled: true,
-                    kind: uia::Kind::Button,
+                    kind: uia::Kind::Item {
+                        selected: e.selected.contains(&e.keys[i]),
+                        item_type: if icon.system {
+                            "Élément système".to_string()
+                        } else {
+                            crate::container::item::ItemKind::classify(&icon.path, icon.is_dir)
+                                .label()
+                                .to_string()
+                        },
+                        offscreen: false,
+                    },
                 }
             })
             .collect()
@@ -2105,8 +2144,24 @@ fn uia_nodes(hwnd: HWND) -> Vec<uia::Node> {
 
 fn uia_act(hwnd: HWND, key: i32, act: uia::Act) {
     let path = with(|e| e.icons.get(key as usize).map(|i| i.path.clone())).flatten();
-    match (path, act) {
+    match (path, act.clone()) {
         (Some(p), uia::Act::Invoke) => open(&p),
+        (Some(_), uia::Act::Select | uia::Act::AddToSelection | uia::Act::RemoveFromSelection) => {
+            with(|e| {
+                let k = e.keys[key as usize].clone();
+                let mut sel = match act {
+                    uia::Act::Select => HashSet::new(),
+                    _ => e.selected.clone(),
+                };
+                if matches!(act, uia::Act::RemoveFromSelection) {
+                    sel.remove(&k);
+                } else {
+                    sel.insert(k.clone());
+                }
+                e.select(sel, Some(k));
+            });
+            uia::selection_changed(hwnd, key, &UIA_SOURCE);
+        }
         (Some(_), uia::Act::Focus) => {
             activate(hwnd);
             with(|e| {
@@ -2118,9 +2173,22 @@ fn uia_act(hwnd: HWND, key: i32, act: uia::Act) {
     }
 }
 
+fn uia_root(
+    _: HWND,
+) -> (
+    String,
+    windows::Win32::UI::Accessibility::UIA_CONTROLTYPE_ID,
+) {
+    (
+        "Bureau NEST".into(),
+        windows::Win32::UI::Accessibility::UIA_ListControlTypeId,
+    )
+}
+
 static UIA_SOURCE: uia::Source = uia::Source {
     nodes: uia_nodes,
     act: uia_act,
+    root: Some(uia_root),
 };
 
 // --- Window procedure -------------------------------------------------------

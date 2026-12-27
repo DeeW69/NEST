@@ -53,6 +53,8 @@ pub struct Scene<'a> {
     pub dragging: &'a [ItemId],
     pub drop: Option<DropFeedback>,
     pub icon: &'a dyn Fn(&Item, u32) -> Option<IconImage>,
+    /// Slot with the keyboard focus, when the container has it.
+    pub focus: Option<usize>,
 }
 
 fn rf(b: Bounds) -> D2D_RECT_F {
@@ -399,6 +401,16 @@ fn draw_body(p: &Painter, cache: &mut BitmapCache, scene: &Scene, geo: &Geometry
         } else if item.is_none() && (scene.drop.is_some() || !c.items.is_empty()) {
             // Faint outline of empty cells, so the GRID is visible.
             p.stroke_rounded(inflate(cell, -0.5), cell_radius, 1.0, color(text, 0.08));
+        }
+
+        if scene.focus == Some(idx) {
+            // Keyboard focus ring (LOT 6).
+            p.stroke_rounded(
+                inflate(cell, -1.0),
+                cell_radius,
+                m.scale_f(1.5),
+                color(text, 0.85),
+            );
         }
 
         let Some(item) = item else { continue };

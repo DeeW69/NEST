@@ -10,7 +10,8 @@
 //!
 //! * Patterns: Invoke (buttons), Toggle (switches), RangeValue (sliders),
 //!   SelectionItem (navigation, segmented options), Value (GRID size,
-//!   colour square).
+//!   colour square); list items (desktop icons, container items) have
+//!   Invoke (open) and SelectionItem, with their type and position.
 //! * Actions requested by a client are posted to the window and run from
 //!   its message loop, never inside the UIA call (a button may close the
 //!   window).
@@ -65,6 +66,15 @@ pub enum Kind {
     Value(String),
     /// Static text (no pattern).
     Text,
+    /// Element of a list (desktop icon, container item): Invoke opens it,
+    /// SelectionItem selects it; type and position in the list are read
+    /// by screen readers (« Dossier, 3 sur 12 »).
+    Item {
+        selected: bool,
+        item_type: String,
+        /// Scrolled out of view.
+        offscreen: bool,
+    },
 }
 
 /// One drawn control.
@@ -94,12 +104,18 @@ pub enum Act {
     SetRange(f64),
     SetValue(String),
     Focus,
+    /// SelectionItem: add to / remove from a multiple selection.
+    AddToSelection,
+    RemoveFromSelection,
 }
 
 /// What a window provides: its nodes, and how to act on one.
 pub struct Source {
     pub nodes: fn(HWND) -> Vec<Node>,
     pub act: fn(HWND, i32, Act),
+    /// Name and control type of the window itself (`None`: what the
+    /// window says of itself, its title).
+    pub root: Option<fn(HWND) -> (String, UIA_CONTROLTYPE_ID)>,
 }
 
 thread_local! {
@@ -163,6 +179,17 @@ pub fn focus_changed(hwnd: HWND, key: i32, src: &'static Source) {
     let el: IRawElementProviderSimple = Element { hwnd, key, src }.into();
     unsafe {
         let _ = UiaRaiseAutomationEvent(&el, UIA_AutomationFocusChangedEventId);
+    }
+}
+
+/// Tell screen readers that node `key` became the selected element.
+pub fn selection_changed(hwnd: HWND, key: i32, src: &'static Source) {
+    if !unsafe { UiaClientsAreListening() }.as_bool() {
+        return;
+    }
+    let el: IRawElementProviderSimple = Element { hwnd, key, src }.into();
+    unsafe {
+        let _ = UiaRaiseAutomationEvent(&el, UIA_SelectionItem_ElementSelectedEventId);
     }
 }
 
@@ -261,9 +288,20 @@ impl IRawElementProviderSimple_Impl for Root_Impl {
     fn GetPatternProvider(&self, _: UIA_PATTERN_ID) -> Result<windows::core::IUnknown> {
         none()
     }
-    fn GetPropertyValue(&self, _: UIA_PROPERTY_ID) -> Result<VARIANT> {
-        // Name, role and bounds come from the window itself (host provider).
-        Ok(VARIANT::default())
+    fn GetPropertyValue(&self, property: UIA_PROPERTY_ID) -> Result<VARIANT> {
+        // Bounds come from the window itself (host provider); name and role
+        // too, unless the source gives its own.
+        let Some(root) = self.src.root else {
+            return Ok(VARIANT::default());
+        };
+        alive(self.hwnd)?;
+        let (name, control) = root(self.hwnd);
+        Ok(match property {
+            UIA_NamePropertyId => VARIANT::from(name.as_str()),
+            UIA_ControlTypePropertyId => VARIANT::from(control.0),
+            UIA_FrameworkIdPropertyId => VARIANT::from("NEST"),
+            _ => VARIANT::default(),
+        })
     }
     fn HostRawElementProvider(&self) -> Result<IRawElementProviderSimple> {
         unsafe { UiaHostProviderFromHwnd(self.hwnd) }
@@ -409,6 +447,8 @@ impl IRawElementProviderSimple_Impl for Element_Impl {
                 | (Kind::Range { .. }, UIA_RangeValuePatternId)
                 | (Kind::Choice { .. }, UIA_SelectionItemPatternId)
                 | (Kind::Value(_), UIA_ValuePatternId)
+                | (Kind::Item { .. }, UIA_InvokePatternId)
+                | (Kind::Item { .. }, UIA_SelectionItemPatternId)
         );
         if supported {
             let el: IRawElementProviderSimple = self.twin().into();
@@ -428,6 +468,30 @@ impl IRawElementProviderSimple_Impl for Element_Impl {
             UIA_HasKeyboardFocusPropertyId => VARIANT::from(n.focused),
             UIA_IsEnabledPropertyId => VARIANT::from(n.enabled),
             UIA_FrameworkIdPropertyId => VARIANT::from("NEST"),
+            UIA_ItemTypePropertyId => match &n.kind {
+                Kind::Item { item_type, .. } => VARIANT::from(item_type.as_str()),
+                _ => VARIANT::default(),
+            },
+            UIA_IsOffscreenPropertyId => match &n.kind {
+                Kind::Item { offscreen, .. } => VARIANT::from(*offscreen),
+                _ => VARIANT::default(),
+            },
+            UIA_PositionInSetPropertyId | UIA_SizeOfSetPropertyId
+                if matches!(n.kind, Kind::Item { .. }) =>
+            {
+                // Position among the list elements of the window (1-based).
+                let items: Vec<i32> = (self.src.nodes)(self.hwnd)
+                    .into_iter()
+                    .filter(|m| matches!(m.kind, Kind::Item { .. }))
+                    .map(|m| m.key)
+                    .collect();
+                if property == UIA_SizeOfSetPropertyId {
+                    VARIANT::from(items.len() as i32)
+                } else {
+                    let at = items.iter().position(|k| *k == n.key).unwrap_or(0);
+                    VARIANT::from(at as i32 + 1)
+                }
+            }
             _ => VARIANT::default(),
         })
     }
@@ -568,19 +632,38 @@ impl ISelectionItemProvider_Impl for Element_Impl {
         Ok(())
     }
     fn AddToSelection(&self) -> Result<()> {
-        Err(UIA_E_INVALIDOPERATION.into())
+        match self.enabled_node()?.kind {
+            Kind::Item { .. } => {
+                post(self.hwnd, self.key, Act::AddToSelection);
+                Ok(())
+            }
+            _ => Err(UIA_E_INVALIDOPERATION.into()),
+        }
     }
     fn RemoveFromSelection(&self) -> Result<()> {
-        Err(UIA_E_INVALIDOPERATION.into())
+        match self.enabled_node()?.kind {
+            Kind::Item { .. } => {
+                post(self.hwnd, self.key, Act::RemoveFromSelection);
+                Ok(())
+            }
+            _ => Err(UIA_E_INVALIDOPERATION.into()),
+        }
     }
     fn IsSelected(&self) -> Result<BOOL> {
         match self.node()?.kind {
-            Kind::Choice { selected } => Ok(BOOL::from(selected)),
+            Kind::Choice { selected } | Kind::Item { selected, .. } => Ok(BOOL::from(selected)),
             _ => Err(UIA_E_INVALIDOPERATION.into()),
         }
     }
     fn SelectionContainer(&self) -> Result<IRawElementProviderSimple> {
-        none()
+        match self.node()?.kind {
+            Kind::Item { .. } => Ok(Root {
+                hwnd: self.hwnd,
+                src: self.src,
+            }
+            .into()),
+            _ => none(),
+        }
     }
 }
 

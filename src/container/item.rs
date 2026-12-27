@@ -20,6 +20,18 @@ pub enum ItemKind {
 }
 
 impl ItemKind {
+    /// Type read by screen readers (UIA ItemType).
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Application => "Application",
+            Self::Shortcut => "Raccourci",
+            Self::InternetShortcut => "Raccourci Internet",
+            Self::Folder => "Dossier",
+            Self::File => "Fichier",
+            Self::ShellItem => "Élément système",
+        }
+    }
+
     /// Classify a target. `is_dir` is passed in so the function stays pure.
     pub fn classify(target: &str, is_dir: bool) -> Self {
         if is_dir {

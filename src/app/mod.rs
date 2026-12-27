@@ -7,6 +7,7 @@
 //! loops (menus, dialogs) always run with the state released: input handlers
 //! return an [`Action`] that is performed afterwards.
 
+pub mod access;
 pub(crate) mod automation;
 pub(crate) mod drag;
 mod view;
@@ -135,6 +136,13 @@ thread_local! {
     /// Copies of immutable values needed by re-entrant callbacks.
     static MAIN_HWND: Cell<isize> = const { Cell::new(0) };
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
+    /// Screen point of the next menu (keyboard menus of a container).
+    static MENU_AT: Cell<Option<(i32, i32)>> = const { Cell::new(None) };
+}
+
+/// The next menu opens at this screen point instead of the cursor.
+pub(crate) fn set_next_menu_point(at: Option<(i32, i32)>) {
+    MENU_AT.with(|m| m.set(at));
 }
 
 pub(crate) fn automation_enabled() -> bool {
@@ -1166,7 +1174,7 @@ pub(crate) fn track_menu_at(entries: &[MenuEntry], at: Option<(i32, i32)>) -> Op
         let menu = build_menu(entries)?;
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
-        if let Some((x, y)) = at {
+        if let Some((x, y)) = at.or_else(|| MENU_AT.with(|m| m.take())) {
             pt = POINT { x, y };
         }
         // Who had the keyboard before the menu (A4): the hidden main window

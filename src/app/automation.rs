@@ -248,6 +248,19 @@ pub fn execute(line: &str) -> String {
             _ => Err("usage: layer on|off|state".into()),
         },
         "layer-items" => Ok(crate::desktop::engine::visible_items().join("\n")),
+        "container-uia" => match id(0) {
+            // container-uia <id>: what a screen reader sees (LOT 6).
+            Some(c) => super::access::describe(c),
+            None => Err("usage: container-uia <container>".into()),
+        },
+        "container-key" => match (id(0), args.get(1).and_then(|s| s.parse::<u16>().ok())) {
+            // container-key <id> <vk> [ctrl] [shift]: keyboard on a container.
+            (Some(c), Some(vk)) => {
+                super::access::on_key(c, vk, args.contains(&"ctrl"), args.contains(&"shift"));
+                Ok("ok".into())
+            }
+            _ => Err("usage: container-key <container> <vk> [ctrl] [shift]".into()),
+        },
         "layer-ctl" => crate::desktop::engine::automation(rest),
         "to-desktop" => match (
             id(0),

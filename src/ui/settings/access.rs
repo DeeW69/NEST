@@ -25,7 +25,11 @@ use crate::render::design::components::{color_picker, segmented};
 use crate::render::theme::{self, ThemeMode};
 use crate::ui::uia::{self, Act, Kind, Node, Source};
 
-pub(super) static SOURCE: Source = Source { nodes, act };
+pub(super) static SOURCE: Source = Source {
+    nodes,
+    act,
+    root: None,
+};
 
 const TOGGLES: [ToggleId; 5] = [
     ToggleId::ShowTitle,
@@ -347,6 +351,8 @@ fn act(hwnd: HWND, key: i32, act: Act) {
             focus_widget(hwnd, id, true);
         }
         Act::Invoke | Act::Toggle | Act::Select => activate(hwnd, id, part),
+        // No list item in the settings panel.
+        Act::AddToSelection | Act::RemoveFromSelection => {}
         Act::SetRange(v) => match id {
             WidgetId::Slider(sid) => set_slider(hwnd, sid, v.round().max(0.0) as u16),
             WidgetId::Hue => {

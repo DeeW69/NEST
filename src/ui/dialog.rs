@@ -1003,6 +1003,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 static UIA: Source = Source {
     nodes: uia_nodes,
     act: uia_act,
+    root: None,
 };
 
 fn key_of(part: Part) -> i32 {

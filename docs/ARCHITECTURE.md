@@ -495,3 +495,30 @@ obstacles pour le placement (`placement::place` / `settle`, logique pure testée
 - les zones des containers sont relues à chaque disposition et après chaque
   changement de container (déplacement, taille, minimisation, création, suppression :
   minuterie d'enregistrement existante, aucun sondage).
+
+## D23 — Containers accessibles (UI Automation, clavier)
+
+**Constat (PC-CLI01, T33).** Les containers n'exposaient aucun élément à UI Automation :
+le Narrateur annonçait « NEST container » sans contenu.
+
+**Décision.**
+
+- Le module `ui::uia` gagne un type d'élément **Item** (liste) : modèles Invoke (ouvrir)
+  et SelectionItem (sélectionner, ajouter à / retirer de la sélection, conteneur de
+  sélection), propriétés `ItemType` (Dossier, Fichier, Application, Raccourci,
+  Raccourci Internet, Élément système), `PositionInSet` / `SizeOfSet` (« 3 sur 12 »),
+  `IsOffscreen` ; une source peut nommer sa fenêtre et lui donner un rôle (`root`).
+- Chaque container est une **liste** nommée « Container <titre> » ; chaque élément a
+  son nom, son type, son chemin en texte d'aide (« Introuvable : … » s'il manque), ses
+  limites, sa sélection, son focus clavier. Un container minimisé n'expose rien.
+  Les icônes du bureau NEST utilisent le même type (liste « Bureau NEST »).
+- **Clavier.** Un container n'est toujours pas activé par un clic (D1). Il reçoit le
+  clavier quand un lecteur d'écran y place le focus (UIA `SetFocus`), ou par **F6**
+  depuis le bureau NEST (F6 / Maj+F6 : container suivant / précédent, puis retour au
+  bureau). Flèches (focus, sélection), Maj+flèche (étendre), Ctrl+flèche (focus seul),
+  Origine / Fin, Espace, Ctrl+Espace, Ctrl+A, Entrée (ouvrir), Maj+F10 / touche Menu
+  (menu de l'élément, ouvert à l'élément), Échap (retour au bureau NEST). L'élément
+  focalisé est entouré d'un cadre et défile dans la vue. La place dans le Z-order ne
+  change pas (`WM_WINDOWPOSCHANGING`) ; Alt+F4 est ignoré par un container.
+- Navigation pure testée (`app::access::next_slot` : cases vides sautées) ;
+  automatisation : `container-uia <id>`, `container-key <id> <vk> [ctrl] [shift]`.

@@ -28,6 +28,10 @@ pub struct View {
     pub temp_expanded: bool,
     /// Where the left button went down on an item (drag threshold).
     pub press_point: Option<(i32, i32)>,
+    /// The container has the keyboard (F6, screen reader): LOT 6.
+    pub has_focus: bool,
+    /// Slot with the keyboard focus.
+    pub focus_slot: Option<usize>,
 }
 
 impl View {
@@ -43,6 +47,8 @@ impl View {
             drop: None,
             temp_expanded: false,
             press_point: None,
+            has_focus: false,
+            focus_slot: None,
         }
     }
 }
@@ -177,6 +183,7 @@ impl App {
             dragging: &dragging,
             drop: view.drop,
             icon: &icon_fn,
+            focus: view.focus_slot.filter(|_| view.has_focus),
         };
         let surface = &mut view.surface;
         let drawn =
