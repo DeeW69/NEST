@@ -550,25 +550,20 @@ mod tests {
         let moved = d.join("Sauvegarde").join("__JEUX");
         std::fs::rename(&folder, &moved).unwrap();
         let found = resolve(&r, &old).expect("found after move");
-        assert!(
-            found.eq_ignore_ascii_case(&moved.display().to_string()),
+        assert_eq!(
+            std::fs::canonicalize(&found).unwrap(),
+            std::fs::canonicalize(&moved).unwrap(),
             "{found}"
         );
         // Renamed.
         let renamed = d.join("Sauvegarde").join("Jeux 2");
         std::fs::rename(&moved, &renamed).unwrap();
-        // Windows may briefly report the former name after a directory rename.
-        // Keep checking until the file ID lookup reflects the new path.
-        let expected = renamed.display().to_string();
-        let mut found = resolve(&r, &old).expect("found after rename");
-        for _ in 0..20 {
-            if found.eq_ignore_ascii_case(&expected) {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            found = resolve(&r, &old).expect("found after rename");
-        }
-        assert!(found.eq_ignore_ascii_case(&expected), "{found}");
+        let found = resolve(&r, &old).expect("found after rename");
+        assert_eq!(
+            std::fs::canonicalize(&found).unwrap(),
+            std::fs::canonicalize(&renamed).unwrap(),
+            "{found}"
+        );
         // Deleted.
         std::fs::remove_dir(&renamed).unwrap();
         assert_eq!(resolve(&r, &old), None);
