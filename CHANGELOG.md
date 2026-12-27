@@ -5,6 +5,22 @@ versionnement [SemVer](https://semver.org/lang/fr/).
 
 ## [Non publié]
 
+## [0.3.0] — 2026-12-27 — Stabilisation Windows 11
+
+### Corrigé
+- Un clic sur un élément de container lui donne désormais le focus clavier :
+  flèches, Entrée et touche Menu fonctionnent sans modifier l’ordre des fenêtres.
+  Le cadre de focus disparaît quand la case est vidée par un glisser.
+
+### Validé
+- Sur Windows 11 avec Explorer : campagne de stabilisation T00–T44, 46 réussites,
+  2 tests Office reportés, aucun échec. Gestes réels, Win+D, Alt+Tab, veille,
+  redémarrage, arrêts normal et brutal, bureau NEST et intégrité des fichiers.
+- Sur Windows 11 avec un shell tiers : T45/T46 réussis avec Word et Excel.
+  Les boîtes « Enregistrer sous » retrouvent un dossier du Bureau rangé dans
+  NEST ; les documents restent lisibles après l’arrêt de NEST.
+- Détails et limites : [bilan de stabilisation](docs/VALIDATION-STABILISATION.md).
+
 ## [0.3.0-alpha.1] — 2026-12-27 — Préversion
 
 ### Ajouté

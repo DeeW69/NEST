@@ -70,16 +70,21 @@ L'augmentation du working set vient des DLL partagées chargées par Direct2D (r
 logiciel WARP) et par les API du Shell (icônes, glisser-déposer) ; la mémoire privée
 reste ~16 Mo. Aucun artifice de réduction du working set n'est utilisé.
 
-## V0.3.0 — Stabilization
+## V0.3.0 — Stabilisation Windows 11
 
-Import / export de configuration
-· démarrage automatique facultatif (sans modification du registre sans autorisation)
-· tests Windows 10 et 11, Explorer et shell alternatif · crash / récupération.
+Release portable validée avec Explorer dans une VM Windows 11 et avec un shell tiers
+sur N30N. La campagne T00–T44 et les tests Office T45/T46 sont documentés dans le
+[bilan de stabilisation](VALIDATION-STABILISATION.md). Le bureau NEST reste
+expérimental et désactivé par défaut.
 
-## V1.0.0 — Release
+Restent à traiter dans les versions suivantes : import / export de configuration,
+démarrage automatique facultatif, essais Windows 10, plusieurs écrans réels et
+configurations de barre des tâches non couvertes par la campagne.
 
-Version stable, exécutable portable, installateur facultatif, désinstallation propre,
-documentation utilisateur.
+## V1.0.0 — Première version majeure
+
+Exécutable portable, installateur facultatif, désinstallation propre et
+documentation utilisateur complète.
 
 ---
 

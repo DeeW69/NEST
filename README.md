@@ -3,7 +3,7 @@
 **Your desktop. Your territory.**
 
 [![CI](https://github.com/DeeW69/NEST/actions/workflows/ci.yml/badge.svg)](https://github.com/DeeW69/NEST/actions/workflows/ci.yml)
-![Windows 10 et 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
+![Windows 11 validé](https://img.shields.io/badge/Windows-11%20valid%C3%A9-0078D4)
 [![Licence MIT](https://img.shields.io/badge/licence-MIT-green)](LICENSE)
 
 Un bureau qui vous ressemble : posez des containers où vous voulez, glissez-y vos
@@ -28,10 +28,11 @@ containers. Il est désactivé par défaut.
 [gestes essentiels](#utilisation) · [limitations](#limitations-connues) ·
 [feuille de route](docs/ROADMAP.md) · [changements](CHANGELOG.md)
 
-> État : **v0.3.0-alpha.1 — préversion**. Les tests automatisés couvrent le code et
-> une instance isolée ; les gestes réels (souris, clavier, Narrateur, multi-écran)
-> restent à valider avant une version stable. Voir [les validations](docs/VALIDATION-V0.2.md),
-> [l’interface](docs/VALIDATION-UI.md) et [la feuille de route](docs/ROADMAP.md).
+> État : **v0.3.0 — release stable pour Windows 11**. Les gestes réels ont été
+> validés sur Windows 11 avec Explorer ; l’enregistrement dans un dossier rangé
+> a aussi été vérifié avec Word et Excel sur un poste à shell tiers. Le bureau
+> NEST reste facultatif et expérimental. Voir le [bilan de validation](docs/VALIDATION-STABILISATION.md)
+> et les [limitations](#limitations-connues).
 
 ## Objectifs
 
@@ -97,7 +98,7 @@ Décisions techniques : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ; interface
 
 ## Compiler et lancer
 
-La [préversion Windows x64](https://github.com/DeeW69/NEST/releases/tag/v0.3.0-alpha.1)
+La [release Windows x64](https://github.com/DeeW69/NEST/releases/tag/v0.3.0)
 fournit une archive portable. Décompressez-la, puis lancez `nest.exe`.
 Pour compiler le projet depuis les sources :
 
@@ -182,19 +183,19 @@ listées dans `docs/VALIDATION-*.md` et ne sont pas automatisées.
 
 ## Limitations connues
 
-- Pas de démarrage automatique avec Windows (prévu en V0.3.0).
-- Pas d'import / export de configuration (prévu en V0.3.0).
-- Tests manuels en attente : voir `docs/VALIDATION-V0.2.md` et
-  `docs/VALIDATION-UI.md`.
+- Pas encore de démarrage automatique avec Windows ni d'import / export de configuration.
+- Certaines validations d’interface restent à faire : voir
+  [le bilan de stabilisation](docs/VALIDATION-STABILISATION.md) et
+  [la validation UI](docs/VALIDATION-UI.md).
 - Menus sombres : API uxtheme non documentée (Windows 10 1903 et plus récent) ;
   apparence système sinon.
 - Un original déplacé vers un autre volume, ou copié puis supprimé, n'est pas suivi
   automatiquement : il est signalé et se rattache en un clic.
 - Un container affiche ses éléments, pas le contenu des dossiers référencés.
 - Bureau NEST (prototype, désactivé par défaut) : fonds animés recouverts, pas de
-  menu complet du shell, environ 35 Mo de mémoire en plus ; pas encore testé sous
-  Explorer.exe, sur deux écrans réels ni au Narrateur (procédure :
-  `docs/TEST-DESKTOP-ENGINE.md`).
+  menu complet du shell, environ 35 Mo de mémoire en plus. Validé sous Explorer
+  sur un écran dans une VM ; plusieurs écrans réels et la parole du Narrateur
+  restent à vérifier.
 - Testé sur Windows 11 uniquement à ce jour.
 
 ## Contribuer et sécurité

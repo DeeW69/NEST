@@ -2,8 +2,8 @@
 
 ## Versions prises en charge
 
-NEST est en développement (versions 0.x). Seule la dernière version de la branche
-principale reçoit des correctifs.
+La version 0.3.0 est prise en charge. Seule la dernière version publiée reçoit des
+correctifs.
 
 ## Signaler une vulnérabilité
 
