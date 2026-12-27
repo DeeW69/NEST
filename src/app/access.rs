@@ -454,6 +454,35 @@ fn activate(hwnd: HWND) {
 
 // --- entry points (container window procedure, desktop layer) ----------------
 
+/// Left click in a container's item area: the clicked item (if any)
+/// becomes the keyboard focus and the container takes the keyboard. The
+/// window does not come forward (`WM_WINDOWPOSCHANGING` refuses it).
+pub fn on_click(id: ContainerId, x: i32, y: i32) {
+    let hwnd = with_app(|app| {
+        let used = app.manager.get(id)?.slots.used_len();
+        let (fx, fy) = (x as f32, y as f32);
+        let hit = (0..used).find(|s| {
+            app.manager
+                .get(id)
+                .is_some_and(|c| c.slots.get(*s).is_some())
+                && app.cell_of(id, *s).is_some_and(|(r, off)| {
+                    !off && fx >= r.left && fx < r.right && fy >= r.top && fy < r.bottom
+                })
+        });
+        let v = app.views.get_mut(&id)?;
+        if hit.is_some() {
+            v.focus_slot = hit;
+        }
+        let hwnd = v.hwnd;
+        app.request_render(id);
+        Some(hwnd)
+    })
+    .flatten();
+    if let Some(hwnd) = hwnd {
+        activate(hwnd);
+    }
+}
+
 /// `WM_SETFOCUS` / `WM_KILLFOCUS` on a container.
 pub fn on_focus(id: ContainerId, on: bool) {
     let focused = with_app(|app| {

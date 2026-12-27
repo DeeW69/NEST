@@ -354,6 +354,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             let (x, y) = point_from_lparam(lparam);
             let (ctrl, shift) = modifiers();
             app::on_mouse(id_of(hwnd), Mouse::Down { x, y, ctrl, shift });
+            // A click in the item area gives the keyboard to the container
+            // (arrows, Enter, Menu key), as on the NEST desktop.
+            if matches!(hit(hwnd, x, y), Hit::Body) {
+                app::access::on_click(id_of(hwnd), x, y);
+            }
             LRESULT(0)
         }
         WM_LBUTTONDBLCLK => {

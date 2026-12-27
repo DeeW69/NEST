@@ -183,7 +183,10 @@ impl App {
             dragging: &dragging,
             drop: view.drop,
             icon: &icon_fn,
-            focus: view.focus_slot.filter(|_| view.has_focus),
+            // No ring on a slot left empty (item dragged out, removed).
+            focus: view
+                .focus_slot
+                .filter(|s| view.has_focus && c.slots.get(*s).is_some()),
         };
         let surface = &mut view.surface;
         let drawn =
