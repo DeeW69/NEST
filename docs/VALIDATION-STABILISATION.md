@@ -6,13 +6,13 @@ Date : 27/12/2026. Build validé : commit `18435bd`, `nest.exe` sha256
 
 ## Environnement
 
-| | PC-CLI01 (VMware Workstation) |
-|---|---|
-| Système | Windows 11 Entreprise (évaluation) 26200, français, shell **Explorer.exe** |
-| Écran | un seul, 1713 × 1006, barre des tâches en bas (zone de travail 1713 × 958) |
-| Compte | compte de test du domaine, session interactive |
-| Données NEST | isolées dans le kit (`NEST_DATA_DIR`), canal de test `NEST_AUTOMATION=1` |
-| Absent | Microsoft Word et Excel (Office non installé, à la demande) |
+| | PC-CLI01 (VMware Workstation) | N30N (poste de développement, T45 / T46) |
+|---|---|---|
+| Système | Windows 11 Entreprise (évaluation) 26200, français, shell **Explorer.exe** | Windows 11 26300, français, shell tiers |
+| Écran | un seul, 1713 × 1006, barre des tâches en bas (zone de travail 1713 × 958) | 1920 × 1200 (zone de travail 1920 × 1148) |
+| Compte | compte de test du domaine, session interactive | session de l'utilisateur, avec son autorisation |
+| Données NEST | isolées dans le kit (`NEST_DATA_DIR`), canal de test `NEST_AUTOMATION=1` | instance de test isolée, à côté du NEST de l'utilisateur, qui n'a pas été touché |
+| Office | absent (non installé, à la demande) | Word et Excel 16 |
 
 Le Bureau de la VM ne contenait que les éléments créés par les tests (`NEST-Alpha`,
 `NEST-Beta`, `NEST-test-1..3.txt`, `__JEUX`, dossiers de T42). Aucun fichier personnel,
@@ -51,7 +51,8 @@ probable, D19).
 
 ## Résultats
 
-46 PASS, 2 SKIP (T45, T46 reportés sur N30N), 0 échec.
+PC-CLI01 : 46 PASS, 2 SKIP (T45, T46 reportés sur N30N), 0 échec. N30N : T45 et T46
+PASS avec Word et avec Excel, 0 échec.
 
 | Test | Objet | Résultat |
 |---|---|---|
@@ -76,7 +77,9 @@ probable, D19).
 | T42 | menu « Nouveau dossier » et Ctrl+Maj+N : vrai dossier dans le Bureau, à l'endroit du clic, sélectionné ; boîte annulée → « Nouveau dossier » ; second → « Nouveau dossier (2) », rien d'écrasé | PASS |
 | T43 | aucune icône sous un container ; icône posée dessous affichée ailleurs et cliquable ; nouvel élément placé hors des containers ; container déplacé sur des icônes, puis ramené : icônes écartées puis revenues | PASS |
 | T44 | container = liste UIA, éléments nommés et typés, position, sélection et Invoke par l'accessibilité, focus clavier au clic, flèches, touche Menu, Narrateur | PASS |
-| T45, T46 | Word / DOCX | SKIP : reportés sur N30N |
+| T45, T46 | Word / DOCX | SKIP sur PC-CLI01 (Office absent) ; validés sur N30N, voir ci-dessous |
+| **T45** (N30N) | Word puis Excel : `NEST-TEST-WORD` rangé dans un container de test (icône libre disparue), Enregistrer sous → Bureau → `NEST-TEST-WORD` **sans saisir de chemin**, enregistrement, fermeture, réouverture | PASS (DOCX 13 496 octets, XLSX 8 565 octets, contenu intact) |
+| **T46** (N30N) | DOCX et XLSX rouverts après l'arrêt de NEST | PASS |
 
 ## Défauts trouvés pendant la validation
 
@@ -107,12 +110,11 @@ probable, D19).
 * **Mode test** : avec `NEST_AUTOMATION=1`, les boîtes NEST ne prennent pas le premier
   plan ; les tests cliquent dans le champ avant de taper.
 * DPI : un seul réglage (96 ppp) dans la VM.
-
-## Reste à faire (N30N, avec autorisation)
-
-T45 / T46 avec Word (DOCX) puis Excel (XLSX) : dossier `NEST-TEST-WORD` sur le Bureau,
-rangé dans un container de test, navigation depuis « Bureau » dans « Enregistrer sous »,
-enregistrement, fermeture, réouverture, accès après l'arrêt de NEST.
+* **N30N** : la boîte Office est pilotée par MSAA, UI Automation et ses messages, sans
+  souris ni clavier, pour ne pas gêner le poste. La réouverture passe par COM, pas par la
+  boîte « Ouvrir » ; cet aller-retour est couvert sur PC-CLI01 avec le Bloc-notes (T25). Le
+  shell de N30N n'est pas Explorer. Excel était « sans licence », ce qui n'a pas empêché
+  l'enregistrement.
 
 ## Preuves
 
@@ -121,3 +123,6 @@ Rapport détaillé du script (vérifications, notes, preuves par test) :
 fichiers de travail : dans la VM, `C:\NEST-TEST\resultats\` ; essais intermédiaires
 archivés dans `C:\NEST-TEST\campagne-lot7-essai1\` et `campagne-lot7-essai2\`, campagne
 précédente dans `campagne-e6dd23c\`.
+
+N30N : [validation/N30N-office.md](validation/N30N-office.md) (méthode, essais, rapport brut,
+empreintes). Les fichiers de test sont restés sur le Bureau de N30N, dans `NEST-TEST-WORD`.
