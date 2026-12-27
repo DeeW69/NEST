@@ -466,3 +466,32 @@ premier caractère ; un nom plus large que le champ montre la fin de la sélecti
 dans Windows. `dialog-state` renvoie `first_visible` (premier caractère visible,
 `EM_GETFIRSTVISIBLELINE`) et la sélection pour les tests. Le refus d'écraser un nom
 existant (`rename_on_disk`, `MoveFileExW` sans remplacement) est inchangé.
+
+## D22 — Ergonomie du bureau NEST : nouveau dossier, icônes hors des containers
+
+**Nouveau dossier.** Le menu du fond du bureau NEST propose « Nouveau dossier »
+(Ctrl+Maj+N au clavier). NEST crée un **vrai dossier** dans le dossier Bureau de
+l'utilisateur, nommé comme Windows (« Nouveau dossier », puis « Nouveau dossier (2) »…),
+sans jamais remplacer un fichier ou un dossier existant (`fsref::create_unique_folder`,
+testé). L'icône apparaît au point du menu (au curseur pour le raccourci s'il est sur le
+calque, sinon à la première cellule libre), sélectionnée ; la boîte « Nouveau dossier »
+propose aussitôt de le renommer (Annuler garde le nom par défaut ; un nom déjà utilisé
+est refusé).
+
+**Icônes hors des containers.** Les fenêtres des containers visibles sont des
+obstacles pour le placement (`placement::place` / `settle`, logique pure testée) :
+
+- une icône placée automatiquement (sans position enregistrée) ne chevauche jamais un
+  container ; s'il ne reste aucune cellule libre hors des containers, la première
+  cellule libre est prise (toujours à l'écran) ;
+- une icône posée à la main reste là où elle a été lâchée (positionnement libre
+  conservé), sauf si elle serait **entièrement** cachée par un container : elle va
+  alors à la cellule libre la plus proche hors des containers ; avec l'alignement sur
+  la grille, une cellule chevauchant un container est évitée quand une autre est libre ;
+- une icône dont la position enregistrée est entièrement recouverte (container déplacé
+  ou agrandi par-dessus) est affichée ailleurs, **sans perdre sa position** : elle y
+  revient quand le container s'en va. « Entièrement » = aucun des cinq points testés
+  (centre et coins intérieurs de la cellule) n'est visible ;
+- les zones des containers sont relues à chaque disposition et après chaque
+  changement de container (déplacement, taille, minimisation, création, suppression :
+  minuterie d'enregistrement existante, aucun sondage).

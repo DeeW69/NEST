@@ -794,6 +794,9 @@ impl App {
         if visible {
             self.restack();
         }
+        unsafe {
+            let _ = PostMessageW(self.main, WM_TIMER, WPARAM(TIMER_SAVE), LPARAM(0));
+        }
     }
 
     /// Bring back containers whose title bar is no longer on any screen.
@@ -1601,6 +1604,9 @@ unsafe extern "system" fn main_wndproc(
                 // State busy: retry shortly.
                 let _ = SetTimer(hwnd, TIMER_SAVE, SAVE_DELAY_MS, None);
             }
+            // Every container change schedules a save: the desktop layer
+            // places again icons a container now covers (LOT 5).
+            crate::desktop::engine::containers_changed();
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER_PATHS => {

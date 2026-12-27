@@ -121,15 +121,25 @@ fn nearest_cell(g: &Grid, x: i32, y: i32) -> Cell {
 
 /// Free cell nearest to `c` (`c` itself when free).
 fn nearest_free(g: &Grid, used: &HashSet<Cell>, c: Cell) -> Option<Cell> {
+    nearest_free_where(g, used, c, |_| true)
+}
+
+/// Free cell nearest to `c` among those `ok` accepts.
+fn nearest_free_where(
+    g: &Grid,
+    used: &HashSet<Cell>,
+    c: Cell,
+    ok: impl Fn(Cell) -> bool,
+) -> Option<Cell> {
     let inside = |n: Cell| n.0 >= 0 && n.1 >= 0 && n.0 < g.columns && n.1 < g.rows;
-    if inside(c) && !used.contains(&c) {
+    if inside(c) && !used.contains(&c) && ok(c) {
         return Some(c);
     }
     let mut best: Option<(i32, Cell)> = None;
     for col in 0..g.columns {
         for row in 0..g.rows {
             let n = (col, row);
-            if used.contains(&n) {
+            if used.contains(&n) || !ok(n) {
                 continue;
             }
             let d = (col - c.0).pow(2) + (row - c.1).pow(2);
@@ -141,11 +151,43 @@ fn nearest_free(g: &Grid, used: &HashSet<Cell>, c: Cell) -> Option<Cell> {
     best.map(|b| b.1)
 }
 
-/// First free cell, column by column.
-fn first_free(g: &Grid, used: &HashSet<Cell>) -> Option<Cell> {
+/// First free cell, column by column, among those `ok` accepts.
+fn first_free(g: &Grid, used: &HashSet<Cell>, ok: impl Fn(Cell) -> bool) -> Option<Cell> {
     (0..g.columns)
         .flat_map(|col| (0..g.rows).map(move |row| (col, row)))
-        .find(|c| !used.contains(c))
+        .find(|c| !used.contains(c) && ok(*c))
+}
+
+fn overlaps(a: Rect, b: Rect) -> bool {
+    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+}
+
+/// Does a cell overlap a container (`obstacles`, screen pixels)? Icons
+/// placed by NEST never go there (LOT 5).
+fn blocked(r: Rect, obstacles: &[Rect]) -> bool {
+    obstacles.iter().any(|o| overlaps(r, *o))
+}
+
+/// Is an icon cell entirely hidden by containers? Five points of the cell
+/// (centre and inner corners) are tested: when none is visible the icon
+/// cannot be clicked, and it is shown elsewhere until the container moves.
+pub fn covered(r: Rect, obstacles: &[Rect]) -> bool {
+    if obstacles.is_empty() {
+        return false;
+    }
+    let (ix, iy) = ((r.width / 6).max(1), (r.height / 6).max(1));
+    let points = [
+        (r.x + r.width / 2, r.y + r.height / 2),
+        (r.x + ix, r.y + iy),
+        (r.right() - 1 - ix, r.y + iy),
+        (r.x + ix, r.bottom() - 1 - iy),
+        (r.right() - 1 - ix, r.bottom() - 1 - iy),
+    ];
+    points.iter().all(|&(x, y)| {
+        obstacles
+            .iter()
+            .any(|o| x >= o.x && x < o.right() && y >= o.y && y < o.bottom())
+    })
 }
 
 /// Keep a `w`×`h` box whose top-left is (x, y) inside `work`.
@@ -205,7 +247,17 @@ fn auto_order(screens: &[Screen]) -> Vec<usize> {
 }
 
 /// Spot of every icon of `keys` (same order). Empty without displays.
-pub fn place(keys: &[String], screens: &[Screen], arr: &Arrangement) -> Vec<Spot> {
+///
+/// `obstacles` (containers, screen pixels): icons placed automatically
+/// never overlap them; an icon whose saved position is entirely hidden by
+/// one is placed like a new icon, its saved position kept (it returns when
+/// the container moves away). Partly hidden icons stay where they were put.
+pub fn place(
+    keys: &[String],
+    screens: &[Screen],
+    arr: &Arrangement,
+    obstacles: &[Rect],
+) -> Vec<Spot> {
     if screens.is_empty() {
         return Vec::new();
     }
@@ -229,21 +281,38 @@ pub fn place(keys: &[String], screens: &[Screen], arr: &Arrangement) -> Vec<Spot
             let Some(c) = nearest_free(g, &used[si], nearest_cell(g, x, y)) else {
                 continue;
             };
+            if covered(cell_rect(g, c), obstacles) {
+                continue;
+            }
             used[si].insert(c);
             cell_rect(g, c)
         } else {
             let (x, y) = clamp_into(screens[si].work, g.cell_w, g.cell_h, x, y);
+            let r = Rect::new(x, y, g.cell_w, g.cell_h);
+            if covered(r, obstacles) {
+                continue;
+            }
             used[si].insert(nearest_cell(g, x, y));
-            Rect::new(x, y, g.cell_w, g.cell_h)
+            r
         };
         out[i] = Some(Spot { screen: si, rect });
     }
     // The others: first free cell, primary display first.
     let order = auto_order(screens);
     for slot in out.iter_mut().filter(|s| s.is_none()) {
+        let grids = &grids;
         let free = order
             .iter()
-            .find_map(|&si| first_free(&grids[si], &used[si]).map(|c| (si, c)));
+            .find_map(|&si| {
+                let g = &grids[si];
+                first_free(g, &used[si], |c| !blocked(cell_rect(g, c), obstacles)).map(|c| (si, c))
+            })
+            // Every cell outside the containers taken: any free cell.
+            .or_else(|| {
+                order
+                    .iter()
+                    .find_map(|&si| first_free(&grids[si], &used[si], |_| true).map(|c| (si, c)))
+            });
         *slot = Some(match free {
             Some((si, c)) => {
                 used[si].insert(c);
@@ -270,12 +339,16 @@ pub fn place(keys: &[String], screens: &[Screen], arr: &Arrangement) -> Vec<Spot
 /// New saved positions for icons put down at the wanted top-left screen
 /// points (`want`), around the icons that stay (`fixed`): the display is
 /// the one under the icon's centre; with snapping the nearest free cell is
-/// taken, else the point is clamped into the work area.
+/// taken, else the point is clamped into the work area. With snapping, a
+/// cell overlapping a container (`obstacles`) is avoided when another is
+/// free; without, a point entirely hidden by a container goes to the
+/// nearest free cell outside them.
 pub fn settle(
     want: &[(String, i32, i32)],
     fixed: &[Spot],
     screens: &[Screen],
     snap: bool,
+    obstacles: &[Rect],
 ) -> Vec<(String, Pos)> {
     if screens.is_empty() {
         return Vec::new();
@@ -290,8 +363,12 @@ pub fn settle(
         let probe = &grids[screen_at(screens, *x, *y)];
         let si = screen_at(screens, x + probe.cell_w / 2, y + probe.cell_h / 2);
         let g = &grids[si];
+        let clear = |c: Cell| !blocked(cell_rect(g, c), obstacles);
+        let near = nearest_cell(g, *x, *y);
         let (x, y) = if snap {
-            match nearest_free(g, &used[si], nearest_cell(g, *x, *y)) {
+            match nearest_free_where(g, &used[si], near, clear)
+                .or_else(|| nearest_free(g, &used[si], near))
+            {
                 Some(c) => {
                     used[si].insert(c);
                     let r = cell_rect(g, c);
@@ -300,7 +377,13 @@ pub fn settle(
                 None => clamp_into(screens[si].work, g.cell_w, g.cell_h, *x, *y),
             }
         } else {
-            let p = clamp_into(screens[si].work, g.cell_w, g.cell_h, *x, *y);
+            let mut p = clamp_into(screens[si].work, g.cell_w, g.cell_h, *x, *y);
+            if covered(Rect::new(p.0, p.1, g.cell_w, g.cell_h), obstacles) {
+                if let Some(c) = nearest_free_where(g, &used[si], near, clear) {
+                    let r = cell_rect(g, c);
+                    p = (r.x, r.y);
+                }
+            }
             used[si].insert(nearest_cell(g, p.0, p.1));
             p
         };
@@ -383,7 +466,7 @@ mod tests {
     #[test]
     fn icons_without_position_fill_columns_on_the_primary_display() {
         let s = [primary()];
-        let spots = place(&keys(7), &s, &Arrangement::default());
+        let spots = place(&keys(7), &s, &Arrangement::default(), &[]);
         let g = grid_of(&s[0]);
         for (i, sp) in spots.iter().enumerate() {
             assert_eq!(sp.screen, 0);
@@ -399,7 +482,7 @@ mod tests {
             ..Default::default()
         };
         arr.positions.insert("a".into(), pos("D1", 400.0, 200.0));
-        let spots = place(&["a".into()], &s, &arr);
+        let spots = place(&["a".into()], &s, &arr, &[]);
         assert_eq!((spots[0].rect.x, spots[0].rect.y), (500, 250));
     }
 
@@ -412,7 +495,7 @@ mod tests {
             .insert("a".into(), pos("\\\\.\\DISPLAY1", 85.0, 110.0));
         arr.positions
             .insert("b".into(), pos("\\\\.\\display1", 90.0, 95.0));
-        let spots = place(&["a".into(), "b".into(), "c".into()], &s, &arr);
+        let spots = place(&["a".into(), "b".into(), "c".into()], &s, &arr, &[]);
         assert_eq!(spots[0].rect, Rect::new(82, 100, 78, 96));
         assert_ne!(spots[1].rect, spots[0].rect);
         // The neighbour cell, not far away.
@@ -434,7 +517,7 @@ mod tests {
         // Saved for a larger resolution: off the right edge now.
         arr.positions
             .insert("b".into(), pos("\\\\.\\DISPLAY1", 1500.0, 900.0));
-        let spots = place(&["a".into(), "b".into()], &s, &arr);
+        let spots = place(&["a".into(), "b".into()], &s, &arr, &[]);
         assert_eq!((spots[0].rect.x, spots[0].rect.y), (333, 17));
         assert_eq!((spots[1].rect.x, spots[1].rect.y), (1000 - 78, 500 - 96));
     }
@@ -448,7 +531,7 @@ mod tests {
             ..Default::default()
         };
         arr.positions.insert("a".into(), pos("L", 100.0, 40.0));
-        let spots = place(&["a".into()], &s, &arr);
+        let spots = place(&["a".into()], &s, &arr, &[]);
         assert_eq!(spots[0].screen, 1);
         assert_eq!((spots[0].rect.x, spots[0].rect.y), (-1536 + 150, -200 + 60));
         // Cell size follows the display's DPI.
@@ -467,12 +550,12 @@ mod tests {
         arr.positions.insert("a".into(), pos("R", 82.0, 100.0));
         let k = vec!["a".to_string()];
         // Display unplugged: the icon is on the primary display, reachable.
-        let spots = place(&k, &[primary()], &arr);
+        let spots = place(&k, &[primary()], &arr, &[]);
         assert_eq!(spots[0].screen, 0);
         assert!(primary().work.contains_rect(spots[0].rect));
         assert_eq!(arr.positions["a"], pos("R", 82.0, 100.0));
         // Plugged back: it returns.
-        let spots = place(&k, &[primary(), right], &arr);
+        let spots = place(&k, &[primary(), right], &arr, &[]);
         assert_eq!(spots[0].screen, 1);
         assert_eq!((spots[0].rect.x, spots[0].rect.y), (1082, 100));
     }
@@ -483,7 +566,7 @@ mod tests {
         let b = screen("B", Rect::new(1000, 0, 1000, 500), 1.0, true);
         let mut arr = Arrangement::default();
         arr.positions.insert("saved".into(), pos("A", 4.0, 4.0));
-        let spots = place(&["saved".into(), "auto".into()], &[a, b], &arr);
+        let spots = place(&["saved".into(), "auto".into()], &[a, b], &arr, &[]);
         assert_eq!(spots[0].screen, 0);
         assert_eq!(spots[1].screen, 1);
         assert_eq!((spots[1].rect.x, spots[1].rect.y), (1004, 4));
@@ -496,6 +579,7 @@ mod tests {
             &keys(10),
             std::slice::from_ref(&small),
             &Arrangement::default(),
+            &[],
         );
         assert_eq!(spots.len(), 10);
         for s in &spots {
@@ -507,22 +591,22 @@ mod tests {
     fn settle_moves_to_the_display_under_the_icon_and_avoids_others() {
         let right = screen("R", Rect::new(1000, 0, 800, 600), 1.0, false);
         let s = [primary(), right];
-        let fixed = place(&keys(2), &s, &Arrangement::default());
+        let fixed = place(&keys(2), &s, &Arrangement::default(), &[]);
         // Dropped onto cell 0 (column 0 taken): the nearest free cell.
-        let out = settle(&[("x".into(), 6, 8)], &fixed, &s, true);
+        let out = settle(&[("x".into(), 6, 8)], &fixed, &s, true, &[]);
         assert_eq!(out[0].1, pos("\\\\.\\DISPLAY1", 82.0, 4.0));
         // Dropped across the edge, mostly on the right display.
-        let out = settle(&[("y".into(), 980, 30)], &fixed, &s, true);
+        let out = settle(&[("y".into(), 980, 30)], &fixed, &s, true, &[]);
         assert_eq!(out[0].1.device, "R");
         // Without snapping: kept, clamped.
-        let out = settle(&[("z".into(), 1790, -40)], &fixed, &s, false);
+        let out = settle(&[("z".into(), 1790, -40)], &fixed, &s, false, &[]);
         assert_eq!(out[0].1, pos("R", 800.0 - 78.0, 0.0));
     }
 
     #[test]
     fn band_and_keyboard_neighbours() {
         let s = [primary()];
-        let spots = place(&keys(10), &s, &Arrangement::default());
+        let spots = place(&keys(10), &s, &Arrangement::default(), &[]);
         // Cells 0, 1 (column 0) and 5, 6 (column 1).
         let mut hit = in_band(&spots, band_rect((150, 150), (10, 10)));
         hit.sort();
@@ -532,6 +616,65 @@ mod tests {
         assert_eq!(neighbour(&spots, 0, -1, 0), None);
         assert_eq!(neighbour(&spots, 4, 0, 1), None);
         assert_eq!(neighbour(&spots, 6, 0, -1), Some(5));
+    }
+
+    #[test]
+    fn automatic_placement_avoids_containers() {
+        let s = [primary()];
+        let g = grid_of(&s[0]);
+        // A container over the first column, from the second cell down.
+        let c = Rect::new(0, g.cell(1).y + 10, 120, 300);
+        let spots = place(&keys(6), &s, &Arrangement::default(), &[c]);
+        assert_eq!(spots[0].rect, g.cell(0));
+        for sp in &spots {
+            assert!(!blocked(sp.rect, &[c]), "{:?} under the container", sp.rect);
+        }
+        // No two icons share a cell.
+        let mut cells: Vec<(i32, i32)> = spots.iter().map(|s| (s.rect.x, s.rect.y)).collect();
+        cells.sort();
+        cells.dedup();
+        assert_eq!(cells.len(), 6);
+    }
+
+    #[test]
+    fn icon_hidden_by_a_container_is_shown_elsewhere_and_keeps_its_position() {
+        let s = [primary()];
+        let mut arr = Arrangement::default();
+        arr.positions
+            .insert("a".into(), pos("\\\\.\\DISPLAY1", 400.0, 200.0));
+        let k = vec!["a".to_string()];
+        let free = place(&k, &s, &arr, &[]);
+        let cell = free[0].rect;
+        // Entirely covered: placed automatically, outside the container.
+        let c = Rect::new(cell.x - 20, cell.y - 20, cell.width + 40, cell.height + 40);
+        let spots = place(&k, &s, &arr, &[c]);
+        assert!(!blocked(spots[0].rect, &[c]));
+        assert_eq!(arr.positions["a"], pos("\\\\.\\DISPLAY1", 400.0, 200.0));
+        // Partly covered (free positioning kept): it stays.
+        let half = Rect::new(cell.x + cell.width / 2, cell.y, 300, 300);
+        assert!(!covered(cell, &[half]));
+        assert_eq!(place(&k, &s, &arr, &[half])[0].rect, cell);
+    }
+
+    #[test]
+    fn settle_avoids_containers() {
+        let s = [primary()];
+        let g = grid_of(&s[0]);
+        let target = g.cell(5); // column 1, row 0
+        let c = Rect::new(target.x, target.y, g.cell_w * 2, g.cell_h * 2);
+        // Snapping: the nearest cell outside the container.
+        let out = settle(&[("x".into(), target.x, target.y)], &[], &s, true, &[c]);
+        let (x, y) = from_pos(&s[0], &out[0].1);
+        assert!(!blocked(Rect::new(x, y, g.cell_w, g.cell_h), &[c]));
+        // Free positioning: a point entirely under the container moves...
+        let inside = (target.x + 20, target.y + 20);
+        let out = settle(&[("y".into(), inside.0, inside.1)], &[], &s, false, &[c]);
+        let (x, y) = from_pos(&s[0], &out[0].1);
+        assert!(!covered(Rect::new(x, y, g.cell_w, g.cell_h), &[c]));
+        // ...a point partly visible is kept where it was dropped.
+        let edge = (target.x - g.cell_w / 2, target.y);
+        let out = settle(&[("z".into(), edge.0, edge.1)], &[], &s, false, &[c]);
+        assert_eq!(from_pos(&s[0], &out[0].1), edge);
     }
 
     #[test]

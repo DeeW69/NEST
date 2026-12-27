@@ -231,6 +231,24 @@ pub fn create_folder(parent: &Path, name: &str) -> Result<PathBuf, CreateError> 
     }
 }
 
+/// Create a real folder named `base`, or `base (2)`, `base (3)`… when the
+/// name is taken, like Windows' "New folder". Never replaces anything.
+pub fn create_unique_folder(parent: &Path, base: &str) -> Result<PathBuf, String> {
+    for i in 1..=999 {
+        let name = if i == 1 {
+            base.to_string()
+        } else {
+            format!("{base} ({i})")
+        };
+        match create_folder(parent, &name) {
+            Ok(p) => return Ok(p),
+            Err(CreateError::Exists(_)) => continue,
+            Err(CreateError::Other(e)) => return Err(e),
+        }
+    }
+    Err(format!("Aucun nom libre pour « {base} »."))
+}
+
 /// Rename a file or folder in place. Fails, without changing anything, when
 /// the new name is already taken (no replacement, unlike `std::fs::rename`).
 pub fn rename_on_disk(path: &str, new_name: &str) -> Result<PathBuf, String> {
@@ -480,6 +498,25 @@ mod tests {
             create_folder(&d, "a:b"),
             Err(CreateError::Other(_))
         ));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn unique_folder_takes_the_next_free_name() {
+        let d = temp("unique");
+        let a = create_unique_folder(&d, "Nouveau dossier").unwrap();
+        assert_eq!(a, d.join("Nouveau dossier"));
+        std::fs::write(a.join("keep.txt"), "x").unwrap();
+        // A file may hold the next name: skipped, never replaced.
+        std::fs::write(d.join("Nouveau dossier (2)"), "file").unwrap();
+        let b = create_unique_folder(&d, "Nouveau dossier").unwrap();
+        assert_eq!(b, d.join("Nouveau dossier (3)"));
+        assert!(a.join("keep.txt").exists());
+        assert_eq!(
+            std::fs::read_to_string(d.join("Nouveau dossier (2)")).unwrap(),
+            "file"
+        );
+        assert!(create_unique_folder(&d.join("absent"), "x").is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -57,7 +57,7 @@ use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     DragDetect, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE,
     TRACKMOUSEEVENT, VIRTUAL_KEY, VK_A, VK_APPS, VK_CONTROL, VK_DOWN, VK_END, VK_ESCAPE, VK_F10,
-    VK_F2, VK_F5, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_UP,
+    VK_F2, VK_F5, VK_HOME, VK_LEFT, VK_N, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -90,6 +90,7 @@ const PERSONALIZE: u32 = 613;
 const DISABLE: u32 = 614;
 const SNAP: u32 = 615;
 const ARRANGE: u32 = 616;
+const NEW_FOLDER: u32 = 617;
 const ADD_BASE: u32 = 700;
 
 /// Opening more icons at once than this asks first (like Explorer).
@@ -168,6 +169,9 @@ struct Engine {
     last_render_us: u128,
     store: IconStore,
     dirs: Vec<PathBuf>,
+    /// Container windows (screen pixels): icons are not placed under
+    /// them (LOT 5).
+    obstacles: Vec<Rect>,
     _watcher: Option<Watcher>,
 }
 
@@ -317,6 +321,7 @@ pub fn start(members: HashSet<String>) -> Result<(), String> {
         store: IconStore::start(app::main_hwnd()),
         _watcher: watch(&dirs),
         dirs,
+        obstacles: Vec::new(),
     };
     engine.build_layers()?;
     engine.reload_icons();
@@ -480,6 +485,50 @@ pub fn check_wallpaper() {
         tracing::info!("desktop layer: wallpaper changed (fingerprint)");
         on_wallpaper_change();
     }
+}
+
+/// Visible container windows of this thread (screen pixels).
+fn container_rects() -> Vec<Rect> {
+    use windows::Win32::Foundation::{BOOL, RECT};
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    unsafe extern "system" fn each(hwnd: HWND, data: LPARAM) -> BOOL {
+        let out = &mut *(data.0 as *mut Vec<Rect>);
+        if IsWindowVisible(hwnd).as_bool()
+            && super::integration::class_name(hwnd) == "NEST.Container"
+        {
+            let mut r = RECT::default();
+            if GetWindowRect(hwnd, &mut r).is_ok() && r.right > r.left && r.bottom > r.top {
+                out.push(Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top));
+            }
+        }
+        BOOL(1)
+    }
+    let mut out: Vec<Rect> = Vec::new();
+    unsafe {
+        let _ = EnumThreadWindows(
+            GetCurrentThreadId(),
+            Some(each),
+            LPARAM(&mut out as *mut _ as isize),
+        );
+    }
+    out.sort_by_key(|r| (r.x, r.y, r.width, r.height));
+    out
+}
+
+/// Containers were moved, resized, shown or hidden: icons placed
+/// automatically, or entirely hidden by a container, are placed again.
+pub fn containers_changed() {
+    with(|e| {
+        let now = container_rects();
+        if now != e.obstacles {
+            e.layout();
+            e.render_all();
+            tracing::debug!(
+                "desktop layer: {} container area(s), icons placed again",
+                now.len()
+            );
+        }
+    });
 }
 
 /// Free icons currently drawn (automation, tests).
@@ -681,7 +730,8 @@ impl Engine {
     }
 
     fn layout(&mut self) {
-        self.spots = placement::place(&self.keys, &self.screens(), &self.arr);
+        self.obstacles = container_rects();
+        self.spots = placement::place(&self.keys, &self.screens(), &self.arr, &self.obstacles);
     }
 
     fn save_arrangement(&self) {
@@ -714,7 +764,13 @@ impl Engine {
             .filter(|(k, _)| !keys.contains(k))
             .map(|(_, s)| *s)
             .collect();
-        let settled = placement::settle(&want, &fixed, &self.screens(), self.arr.snap);
+        let settled = placement::settle(
+            &want,
+            &fixed,
+            &self.screens(),
+            self.arr.snap,
+            &self.obstacles,
+        );
         self.arr.positions.extend(settled);
         self.save_arrangement();
     }
@@ -733,7 +789,14 @@ impl Engine {
             .iter()
             .map(|(k, r)| (k.clone(), r.x + dx, r.y + dy))
             .collect();
-        let settled = placement::settle(&want, &fixed, &self.screens(), self.arr.snap);
+        self.obstacles = container_rects();
+        let settled = placement::settle(
+            &want,
+            &fixed,
+            &self.screens(),
+            self.arr.snap,
+            &self.obstacles,
+        );
         tracing::info!(
             "desktop layer: {} icon(s) moved by ({dx}, {dy})",
             settled.len()
@@ -1036,6 +1099,7 @@ impl Engine {
                 self.select(sel, Some(f));
                 None
             }
+            VK_N if ctrl && shift => Some(KeyAction::NewFolder),
             VK_RETURN => Some(KeyAction::Open),
             VK_F2 => Some(KeyAction::Rename),
             VK_F5 => Some(KeyAction::Refresh),
@@ -1048,6 +1112,7 @@ enum KeyAction {
     Open,
     Rename,
     Refresh,
+    NewFolder,
 }
 
 /// Drop target of a layer: icons dragged from the layer itself are only
@@ -1538,6 +1603,50 @@ fn item_menu(icons: Vec<DesktopIcon>, at: Option<(i32, i32)>) {
     }
 }
 
+/// "Nouveau dossier" (desktop menu, Ctrl+Shift+N): a real folder in the
+/// user's Desktop folder, named like Windows does and never replacing
+/// anything, its icon at `at` (else the first free cell), selected; then
+/// the rename prompt when `prompt` (cancel keeps the default name).
+pub fn new_folder(at: Option<(i32, i32)>, prompt: bool) -> Result<String, String> {
+    let dir = with(|e| e.dirs[0].clone()).ok_or("desktop layer off")?;
+    let path = match crate::shell::fsref::create_unique_folder(&dir, "Nouveau dossier") {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!("new folder not created on the desktop: {e}");
+            if prompt {
+                app::error("Création du dossier impossible", &e);
+            }
+            return Err(e);
+        }
+    };
+    let shown = path.display().to_string();
+    let key = shown.to_lowercase();
+    tracing::info!("folder created on the desktop by NEST: {shown:?}");
+    if let Some((x, y)) = at {
+        with(|e| e.place_new_at(std::slice::from_ref(&key), x, y));
+    }
+    refresh();
+    with(|e| e.select([key.clone()].into_iter().collect(), Some(key.clone())));
+    if prompt {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if let Some(new) = crate::ui::dialog::ask(
+            None,
+            "Nouveau dossier",
+            "Nom du nouveau dossier (sur le disque). Un nom déjà utilisé est refusé :",
+            &name,
+        ) {
+            match rename_to(&shown, &new) {
+                Ok(p) => return Ok(p),
+                Err(e) => app::error("Renommage impossible", &e),
+            }
+        }
+    }
+    Ok(shown)
+}
+
 /// Grid snapping on or off (saved).
 pub fn set_snap(on: bool) {
     with(|e| {
@@ -1565,7 +1674,13 @@ pub fn arrange() {
 
 fn background_menu(at: Option<(i32, i32)>) {
     let snap = with(|e| e.arr.snap).unwrap_or(true);
+    // Where the menu was asked: the new folder goes there.
+    let point = at.or_else(|| {
+        let mut pt = POINT::default();
+        unsafe { GetCursorPos(&mut pt) }.ok().map(|_| (pt.x, pt.y))
+    });
     let entries = vec![
+        MenuEntry::item(NEW_FOLDER, "Nouveau dossier\tCtrl+Maj+N"),
         MenuEntry::item(NEW_CONTAINER, "Créer un container"),
         MenuEntry::item(REFRESH, "Actualiser\tF5"),
         MenuEntry::separator(),
@@ -1578,6 +1693,10 @@ fn background_menu(at: Option<(i32, i32)>) {
         MenuEntry::item(DISABLE, "Désactiver le bureau NEST"),
     ];
     match app::track_menu_at(&entries, at) {
+        Some(NEW_FOLDER) => {
+            // Errors are shown to the user by new_folder.
+            let _ = new_folder(point, true);
+        }
         Some(NEW_CONTAINER) => app::new_container(),
         Some(REFRESH) => refresh(),
         Some(SNAP) => set_snap(!snap),
@@ -1626,6 +1745,15 @@ fn run_key_action(action: KeyAction) {
             }
         }
         KeyAction::Refresh => refresh(),
+        KeyAction::NewFolder => {
+            // At the cursor when it is over the layer, else the first free cell.
+            let mut pt = POINT::default();
+            let at = unsafe { GetCursorPos(&mut pt) }
+                .ok()
+                .filter(|_| layer_at(pt.x, pt.y))
+                .map(|_| (pt.x, pt.y));
+            let _ = new_folder(at, true);
+        }
     }
 }
 
@@ -1798,6 +1926,19 @@ pub fn automation(args: &str) -> Result<String, String> {
             ole_drop(x, y, own, &path)
         }
         Some("last-drag") => Ok(LAST_DRAG.with(|l| l.borrow().clone())),
+        Some("new-folder") => {
+            // new-folder [x y]: what the menu does, without the prompt.
+            let at = num(1).ok().zip(num(2).ok());
+            new_folder(at, false)
+        }
+        Some("obstacles") => with(|e| {
+            e.obstacles
+                .iter()
+                .map(|r| format!("{},{},{},{}", r.x, r.y, r.width, r.height))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .ok_or_else(off),
         Some("wallpaper-check") => {
             check_wallpaper();
             Ok("ok".into())
