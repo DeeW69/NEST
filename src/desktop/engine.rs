@@ -71,6 +71,7 @@ use crate::render::{color, with_graphics};
 use crate::shell::icons::IconStore;
 use crate::ui::uia;
 
+use super::dragcheck;
 use super::placement::{self, Arrangement, Screen, Spot};
 use super::provider::{self, DesktopIcon};
 use super::wallpaper;
@@ -170,14 +171,93 @@ struct Engine {
     _watcher: Option<Watcher>,
 }
 
-/// Drag start (screen point) and the dragged icons (keys and cells).
-type SelfDrag = ((i32, i32), Vec<(String, Rect)>);
+/// A drag of icons started from the layer (A2: every point a NEST drop
+/// target saw is kept, see [`dragcheck`]).
+#[derive(Clone)]
+struct SelfDrag {
+    /// Screen point where the button went down.
+    origin: (i32, i32),
+    /// Dragged icons: keys and cells.
+    items: Vec<(String, Rect)>,
+    started: Instant,
+    trace: Vec<dragcheck::Sample>,
+    /// Diagonal of the virtual screen (jump threshold).
+    diag: f64,
+    /// What the drop did (log, automation).
+    outcome: Option<String>,
+    /// Started by the mouse (automation drops have no pointer path).
+    mouse: bool,
+}
+
+impl SelfDrag {
+    fn new(origin: (i32, i32), items: Vec<(String, Rect)>, diag: f64, mouse: bool) -> Self {
+        Self {
+            origin,
+            items,
+            started: Instant::now(),
+            trace: Vec::new(),
+            diag,
+            outcome: None,
+            mouse,
+        }
+    }
+}
+
+/// Most points kept per drag (OLE reports one every ~50 ms when idle).
+const TRACE_MAX: usize = 4096;
 
 thread_local! {
     static ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
-    /// Icons being dragged from the layer (keys and cells), with the
-    /// screen point where the drag started.
+    /// Icons being dragged from the layer.
     static SELF_DRAG: RefCell<Option<SelfDrag>> = const { RefCell::new(None) };
+    /// Summary of the last drag from the layer (log, automation).
+    static LAST_DRAG: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// A NEST drop target saw the pointer during a drag from the layer.
+pub fn note_drag_point(target: dragcheck::Target, x: i32, y: i32) {
+    SELF_DRAG.with(|d| {
+        if let Ok(mut g) = d.try_borrow_mut() {
+            if let Some(s) = g.as_mut() {
+                if s.trace.len() >= TRACE_MAX {
+                    s.trace.remove(0);
+                }
+                s.trace.push(dragcheck::Sample {
+                    ms: s.started.elapsed().as_millis() as u64,
+                    x,
+                    y,
+                    target,
+                });
+            }
+        }
+    });
+}
+
+/// Is a drag from the layer in progress?
+pub fn self_dragging() -> bool {
+    SELF_DRAG.with(|d| d.try_borrow().map(|g| g.is_some()).unwrap_or(false))
+}
+
+/// Why the drag from the layer in progress must not be carried out (the
+/// pointer was moved by something else), or `None`.
+pub fn drag_conflict() -> Option<String> {
+    SELF_DRAG.with(|d| {
+        d.try_borrow()
+            .ok()?
+            .as_ref()
+            .and_then(|s| dragcheck::conflict(s.mouse.then_some(s.origin), &s.trace, s.diag))
+    })
+}
+
+/// Record what the drop of the drag in progress did.
+pub fn set_drag_outcome(text: String) {
+    SELF_DRAG.with(|d| {
+        if let Ok(mut g) = d.try_borrow_mut() {
+            if let Some(s) = g.as_mut() {
+                s.outcome = Some(text);
+            }
+        }
+    });
 }
 
 fn with<R>(f: impl FnOnce(&mut Engine) -> R) -> Option<R> {
@@ -553,6 +633,12 @@ impl Engine {
             let full = wallpaper::compose(l.monitor, virt, &wallpaper::setting_for(l.monitor));
             l.wallpaper = wallpaper::crop(&full, l.monitor, l.rect);
         }
+    }
+
+    /// Diagonal of the displays' union, pixels (drag jump threshold).
+    fn diagonal(&self) -> f64 {
+        let v = virtual_screen(&self.layers);
+        ((v.width as f64).powi(2) + (v.height as f64).powi(2)).sqrt()
     }
 
     fn screens(&self) -> Vec<Screen> {
@@ -973,10 +1059,6 @@ struct LayerDrop {
     own: Cell<bool>,
 }
 
-fn self_dragging() -> bool {
-    SELF_DRAG.with(|d| d.borrow().is_some())
-}
-
 fn set_effect(effect: *mut DROPEFFECT, value: DROPEFFECT) {
     unsafe {
         if let Some(e) = effect.as_mut() {
@@ -995,6 +1077,8 @@ impl IDropTarget_Impl for LayerDrop_Impl {
     ) -> windows::core::Result<()> {
         self.own.set(self_dragging());
         if self.own.get() {
+            note_drag_point(dragcheck::Target::Layer, pt.x, pt.y);
+            tracing::debug!("desktop drag enters the layer at ({}, {})", pt.x, pt.y);
             set_effect(effect, DROPEFFECT_MOVE);
             return Ok(());
         }
@@ -1014,6 +1098,7 @@ impl IDropTarget_Impl for LayerDrop_Impl {
         effect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
         if self.own.get() {
+            note_drag_point(dragcheck::Target::Layer, pt.x, pt.y);
             set_effect(effect, DROPEFFECT_MOVE);
             return Ok(());
         }
@@ -1046,10 +1131,34 @@ impl IDropTarget_Impl for LayerDrop_Impl {
         if self.own.replace(false) {
             // Repositioning only: the files are not touched.
             set_effect(effect, DROPEFFECT_NONE);
-            if let Some((origin, items)) = SELF_DRAG.with(|d| d.borrow().clone()) {
-                let (dx, dy) = (pt.x - origin.0, pt.y - origin.1);
+            note_drag_point(dragcheck::Target::Layer, pt.x, pt.y);
+            if let Some(why) = drag_conflict() {
+                // A2: the pointer was moved by something else during the
+                // drag. Nothing moves: the icons keep their place.
+                tracing::warn!(
+                    "desktop drop at ({}, {}) cancelled, icons left in place: {why}",
+                    pt.x,
+                    pt.y
+                );
+                set_drag_outcome(format!("cancelled: {why}"));
+                return Ok(());
+            }
+            let Some(origin) = SELF_DRAG.with(|d| d.borrow().as_ref().map(|s| s.origin)) else {
+                return Ok(());
+            };
+            let items = SELF_DRAG.with(|d| d.borrow().as_ref().map(|s| s.items.clone()));
+            let (dx, dy) = (pt.x - origin.0, pt.y - origin.1);
+            tracing::info!(
+                "desktop drop on the layer at ({}, {}), pressed at ({}, {})",
+                pt.x,
+                pt.y,
+                origin.0,
+                origin.1
+            );
+            if let Some(items) = items {
                 with(|e| e.move_icons(&items, dx, dy));
             }
+            set_drag_outcome(format!("moved by ({dx}, {dy})"));
             return Ok(());
         }
         // New desktop items appearing soon go where they were dropped.
@@ -1138,14 +1247,14 @@ fn data_object(paths: &[String]) -> Option<IDataObject> {
 fn drag(hwnd: HWND, origin: (i32, i32)) {
     use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_LINK};
     use windows::Win32::UI::Shell::SHDoDragDrop;
-    let Some((paths, items)) = with(|e| {
+    let Some((paths, items, diag)) = with(|e| {
         let sel = e.selection();
         let paths: Vec<String> = sel.iter().map(|i| e.icons[*i].path.clone()).collect();
         let items: Vec<(String, Rect)> = sel
             .iter()
             .map(|i| (e.keys[*i].clone(), e.spots[*i].rect))
             .collect();
-        (paths, items)
+        (paths, items, e.diagonal())
     }) else {
         return;
     };
@@ -1162,16 +1271,46 @@ fn drag(hwnd: HWND, origin: (i32, i32)) {
         data_object(&paths[..1])
     });
     let Some(data) = data else { return };
-    SELF_DRAG.with(|d| *d.borrow_mut() = Some((origin, items)));
+    SELF_DRAG.with(|d| *d.borrow_mut() = Some(SelfDrag::new(origin, items, diag, true)));
     let effects: DROPEFFECT = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
-    match unsafe { SHDoDragDrop(hwnd, &data, None, effects) } {
+    let result = unsafe { SHDoDragDrop(hwnd, &data, None, effects) };
+    match &result {
         Ok(e) => tracing::info!("desktop drag of {} item(s): effect {}", paths.len(), e.0),
         Err(e) => tracing::debug!("desktop drag cancelled ({e})"),
     }
-    SELF_DRAG.with(|d| *d.borrow_mut() = None);
+    finish_drag(result.map(|e| e.0).unwrap_or(0));
     // The items may have been added to a container or moved by the target.
     app::check_paths();
     refresh();
+}
+
+/// End of a drag from the layer: one summary line (A2 instrumentation).
+fn finish_drag(effect: u32) {
+    let Some(s) = SELF_DRAG.with(|d| d.borrow_mut().take()) else {
+        return;
+    };
+    let last = s.trace.last().map(|p| (p.x, p.y));
+    let outcome = s.outcome.clone().unwrap_or_else(|| {
+        if effect == 0 {
+            "no drop (cancelled or refused): icons left in place".into()
+        } else {
+            format!("dropped outside NEST (effect {effect})")
+        }
+    });
+    let text = format!(
+        "origin=({},{}) items={} points={} path=[{}] last={:?} duration_ms={} effect={} outcome={}",
+        s.origin.0,
+        s.origin.1,
+        s.items.len(),
+        s.trace.len(),
+        dragcheck::summary(&s.trace),
+        last,
+        s.started.elapsed().as_millis(),
+        effect,
+        outcome
+    );
+    tracing::info!("desktop drag summary: {text}");
+    LAST_DRAG.with(|l| *l.borrow_mut() = text);
 }
 
 /// Change notifications on the desktop folders, waited on by one thread.
@@ -1641,6 +1780,7 @@ pub fn automation(args: &str) -> Result<String, String> {
             let path = parts.get(4..).map(|p| p.join(" ")).unwrap_or_default();
             ole_drop(x, y, own, &path)
         }
+        Some("last-drag") => Ok(LAST_DRAG.with(|l| l.borrow().clone())),
         Some("wallpaper-check") => {
             check_wallpaper();
             Ok("ok".into())
@@ -1687,11 +1827,11 @@ pub fn automation(args: &str) -> Result<String, String> {
 /// Automation: drive a layer drop target like OLE does during a drag.
 fn ole_drop(x: i32, y: i32, own: bool, path: &str) -> Result<String, String> {
     use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_LINK};
-    let (hwnd, dir, item) = with(|e| {
+    let (hwnd, dir, item, diag) = with(|e| {
         let li = placement::screen_at(&e.screens(), x, y);
         let key = path.to_lowercase();
         let item = e.index_of(&key).map(|i| (key, e.spots[i].rect));
-        (e.layers[li].hwnd, e.dirs[0].clone(), item)
+        (e.layers[li].hwnd, e.dirs[0].clone(), item, e.diagonal())
     })
     .ok_or("desktop layer off")?;
     let data = data_object(&[path.to_string()]).ok_or("objet de données impossible")?;
@@ -1702,7 +1842,9 @@ fn ole_drop(x: i32, y: i32, own: bool, path: &str) -> Result<String, String> {
     .into();
     if own {
         let (key, r) = item.ok_or("icône introuvable sur le calque")?;
-        SELF_DRAG.with(|d| *d.borrow_mut() = Some(((r.x + 10, r.y + 10), vec![(key, r)])));
+        let origin = (r.x + 10, r.y + 10);
+        SELF_DRAG
+            .with(|d| *d.borrow_mut() = Some(SelfDrag::new(origin, vec![(key, r)], diag, false)));
     }
     let allowed = if own {
         DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK
@@ -1725,7 +1867,9 @@ fn ole_drop(x: i32, y: i32, own: bool, path: &str) -> Result<String, String> {
             })
             .map(|_| e)
     };
-    SELF_DRAG.with(|d| *d.borrow_mut() = None);
+    if own {
+        finish_drag(r.as_ref().map(|e| e.0).unwrap_or(0));
+    }
     r.map(|e| format!("effect {}", e.0))
         .map_err(|e| e.to_string())
 }

@@ -391,3 +391,38 @@ une application plein écran : la barre des tâches de cet écran perd son état
 **Rejeté.** `ITaskbarList2::MarkFullscreenWindow(FALSE)` (n'empêche pas la détection
 automatique) ; ne jamais prendre le premier plan (perte de la navigation au clavier) ;
 un nom de classe de bureau du shell (usurpation, et confusion avec l'ancre D1).
+
+## D19 — Glisser-déposer depuis le calque : trace et refus des pointeurs déplacés (A2)
+
+**Constat (PC-CLI01, T20, 1re tentative).** Glisser `__JEUX` de (43,128) vers le container
+GAMING (299,292) : le journal montre 9 « drag enter on container 1 » en 750 ms sans
+dépôt, puis « moved by (1663, 688) » : le dépôt a eu lieu **sur le calque** en
+(1706, 816), à 1 500 px de la cible, et l'icône a été envoyée en bas à droite. Le
+déplacement fantôme de NEST-test-1 (150, 250) pendant un diagnostic a la même forme :
+un clic devenu glisser parce que le curseur a sauté.
+
+**Cause probable (à confirmer par une reproduction contrôlée).** Le pointeur n'était pas déplacé seulement par la souris : OLE
+voyait le curseur alterner entre la cible et un point fixe éloigné (une nouvelle
+entrée sur le container à chaque aller-retour, toutes les ~80 ms). C'est la signature
+d'un second programme qui positionne le curseur pendant le glisser ; dans la VM,
+probablement l'intégration du pointeur de VMware, qui replace le curseur invité à la
+position du pointeur de l'hôte. Les conversions de coordonnées ne sont pas en cause : processus
+per-monitor v2, `POINTL` d'OLE et `GetCursorPos` en pixels physiques d'écran, et le
+déplacement appliqué est exactement point de dépôt − point d'appui.
+
+**Décision.**
+
+- Tout point qu'une cible NEST (calque ou container) reçoit pendant un glisser parti du
+  calque est enregistré avec l'heure et la cible (`desktop::dragcheck`, logique pure
+  testée). Une ligne `desktop drag summary` résume chaque glisser : point d'appui,
+  nombre de points, parcours compressé (`L×9 C1×21`), dernier point, durée, effet,
+  résultat ; `layer-ctl last-drag` la renvoie aux tests.
+- Avant d'exécuter un dépôt, la trace est contrôlée : premier point déjà à plus d'un
+  tiers de la diagonale (300 px au moins) du point d'appui, ou deux sauts de cette
+  taille en sens opposés à moins d'une seconde → **le dépôt est annulé** : effet NONE,
+  rien n'est déplacé ni ajouté, l'icône garde sa place. Valable sur le calque comme
+  sur un container.
+- Un geste rapide de l'utilisateur (un seul long saut, sans retour) reste accepté.
+- Un dépôt refusé par un container (effet NONE) ne déplace jamais l'icône : OLE
+  n'appelle alors que `DragLeave` ; le calque ne bouge une icône que lors d'un dépôt
+  effectif sur lui-même.

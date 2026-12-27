@@ -111,9 +111,12 @@ impl IDropTarget_Impl for DropTarget_Impl {
     ) -> Result<()> {
         let items = data.map(read_items).unwrap_or_default();
         let allowed = unsafe { effect.as_ref().copied().unwrap_or_default() };
+        note_point(self.id, pt);
         tracing::info!(
-            "drag enter on container {}: {} item(s), allowed effects {:#x}, formats [{}]",
+            "drag enter on container {} at ({}, {}): {} item(s), allowed effects {:#x}, formats [{}]",
             self.id,
+            pt.x,
+            pt.y,
             items.len(),
             allowed.0,
             data.map(|d| formats(d).join(", ")).unwrap_or_default()
@@ -142,6 +145,7 @@ impl IDropTarget_Impl for DropTarget_Impl {
     ) -> Result<()> {
         let allowed = unsafe { effect.as_ref().copied().unwrap_or_default() };
         let chosen = self.effect(allowed);
+        note_point(self.id, pt);
         unsafe {
             if let Some(e) = effect.as_mut() {
                 *e = chosen;
@@ -152,6 +156,7 @@ impl IDropTarget_Impl for DropTarget_Impl {
     }
 
     fn DragLeave(&self) -> Result<()> {
+        tracing::debug!("drag leaves container {}", self.id);
         self.state.borrow_mut().items.clear();
         drag::drop_leave(self.id);
         Ok(())
@@ -171,19 +176,44 @@ impl IDropTarget_Impl for DropTarget_Impl {
         }
         self.state.borrow_mut().items.clear();
         let allowed = unsafe { effect.as_ref().copied().unwrap_or_default() };
-        let chosen = if items.is_empty() {
+        note_point(self.id, pt);
+        // A2: a drag of desktop icons whose pointer was moved by something
+        // else is refused here too (nothing added, the icons stay free).
+        let conflict = crate::desktop::engine::self_dragging()
+            .then(crate::desktop::engine::drag_conflict)
+            .flatten();
+        let chosen = if items.is_empty() || conflict.is_some() {
             DROPEFFECT_NONE
         } else {
             choose_effect(allowed)
         };
         let slot = drag::drop_slot(self.id, pt.x, pt.y);
         drag::drop_leave(self.id);
-        if chosen != DROPEFFECT_NONE {
+        if let Some(why) = &conflict {
+            tracing::warn!(
+                "drop on container {} at ({}, {}) refused: {why}",
+                self.id,
+                pt.x,
+                pt.y
+            );
+            crate::desktop::engine::set_drag_outcome(format!(
+                "refused by container {}: {why}",
+                self.id
+            ));
+        } else if chosen != DROPEFFECT_NONE {
             let n = crate::app::add_paths(self.id, slot, items);
             tracing::info!(
-                "drop on container {}: {n} item(s) added at {slot:?}",
-                self.id
+                "drop on container {} at ({}, {}): {n} item(s) added at {slot:?}",
+                self.id,
+                pt.x,
+                pt.y
             );
+            crate::desktop::engine::set_drag_outcome(format!(
+                "added to container {} ({n} item(s))",
+                self.id
+            ));
+        } else {
+            tracing::info!("drop on container {} refused (nothing usable)", self.id);
         }
         unsafe {
             if let Some(e) = effect.as_mut() {
@@ -191,6 +221,17 @@ impl IDropTarget_Impl for DropTarget_Impl {
             }
         }
         Ok(())
+    }
+}
+
+/// Record the pointer for the drag check of a drag from the NEST layer.
+fn note_point(id: ContainerId, pt: &POINTL) {
+    if crate::desktop::engine::self_dragging() {
+        crate::desktop::engine::note_drag_point(
+            crate::desktop::dragcheck::Target::Container(id),
+            pt.x,
+            pt.y,
+        );
     }
 }
 
