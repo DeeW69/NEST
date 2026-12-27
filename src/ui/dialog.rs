@@ -56,6 +56,7 @@ use crate::ui::uia::{self, Act, Kind, Node, Source};
 
 const CLASS: PCWSTR = w!("NEST.Dialog");
 const WM_MOUSELEAVE: u32 = 0x02A3;
+const EM_GETSEL: u32 = 0x00B0;
 const EM_SETSEL: u32 = 0x00B1;
 const EM_LIMITTEXT: u32 = 0x00C5;
 const ID_EDIT: u16 = 401;
@@ -530,6 +531,28 @@ fn relayout_edit(hwnd: HWND) {
     let (x, y, w, h) = text_input::edit_rect(r, s.factor(), line_h).to_pixels();
     unsafe {
         let _ = SetWindowPos(e, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    scroll_to_start(e);
+}
+
+/// Show the text from its first character, selection kept (A3).
+///
+/// The field is created small, its text selected (caret at the end), then
+/// resized: a single-line EDIT keeps the horizontal scroll it had while
+/// small, so only the end of the name was visible ("xt"). Moving the caret
+/// to the start scrolls back; selecting again puts the caret at the end
+/// of the selection, scrolling only if the name is wider than the field.
+fn scroll_to_start(e: HWND) {
+    unsafe {
+        let (mut start, mut end) = (0u32, 0u32);
+        SendMessageW(
+            e,
+            EM_GETSEL,
+            WPARAM(&mut start as *mut u32 as usize),
+            LPARAM(&mut end as *mut u32 as isize),
+        );
+        SendMessageW(e, EM_SETSEL, WPARAM(0), LPARAM(0));
+        SendMessageW(e, EM_SETSEL, WPARAM(start as usize), LPARAM(end as isize));
     }
 }
 
@@ -1123,12 +1146,27 @@ pub fn automation(cmd: &str, args: &[&str], rest: &str) -> std::result::Result<S
     match cmd {
         "dialog-hwnd" => Ok(format!("{}", hwnd.0 as isize)),
         "dialog-state" => Ok(with_dialog(hwnd, |d| {
+            // A3: index of the first visible character of the field
+            // (EM_GETFIRSTVISIBLELINE on a single-line EDIT) and selection.
+            let (first, sel) = d.edit.map_or((-1, (0, 0)), |e| unsafe {
+                let first = SendMessageW(e, 0x00CE, WPARAM(0), LPARAM(0)).0 as i32;
+                let (mut a, mut b) = (0u32, 0u32);
+                SendMessageW(
+                    e,
+                    EM_GETSEL,
+                    WPARAM(&mut a as *mut u32 as usize),
+                    LPARAM(&mut b as *mut u32 as isize),
+                );
+                (first, (a, b))
+            });
             format!(
-                "open title={:?} focus={:?} hover={:?} danger={} text={:?} owner_enabled={}",
+                "open title={:?} focus={:?} hover={:?} danger={} first_visible={first} sel={}..{} text={:?} owner_enabled={}",
                 d.spec.title,
                 d.focus,
                 d.hover,
                 d.spec.danger,
+                sel.0,
+                sel.1,
                 d.edit.map(super::get_text),
                 unsafe {
                     IsWindowEnabled(

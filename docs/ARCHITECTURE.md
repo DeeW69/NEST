@@ -450,3 +450,19 @@ dont le propriétaire est caché) :
 La sélection des icônes n'est pas touchée. Les menus clavier (Maj+F10, touche Menu,
 `WM_CONTEXTMENU` avec lParam −1) s'ouvrent à l'icône qui a le focus, comme dans
 l'Explorateur, et non plus au curseur.
+
+## D21 — Champ de renommage affiché depuis le début (A3)
+
+**Constat (PC-CLI01, T32).** À l'ouverture de « Renommer », le champ n'affichait que
+« xt », la fin de `NEST-test-3.txt`.
+
+**Cause.** Le champ (EDIT natif, `ES_AUTOHSCROLL`) est créé petit avec la boîte, son texte
+sélectionné (curseur à la fin, donc défilé vers la fin), puis agrandi à sa taille
+finale : un EDIT d'une ligne garde le défilement horizontal qu'il avait étant petit.
+
+**Décision.** Après chaque dimensionnement du champ (ouverture, changement de DPI), le
+curseur est ramené au début puis la sélection est rétablie : le nom s'affiche depuis son
+premier caractère ; un nom plus large que le champ montre la fin de la sélection, comme
+dans Windows. `dialog-state` renvoie `first_visible` (premier caractère visible,
+`EM_GETFIRSTVISIBLELINE`) et la sélection pour les tests. Le refus d'écraser un nom
+existant (`rename_on_disk`, `MoveFileExW` sans remplacement) est inchangé.
