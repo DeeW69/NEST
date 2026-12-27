@@ -1905,7 +1905,7 @@ pub(crate) fn shot(hwnd: HWND, path: &str) -> std::result::Result<String, String
         if !ok {
             return Err("PrintWindow failed".into());
         }
-        for p in px.chunks_exact_mut(4) {
+        for p in px.as_chunks_mut::<4>().0 {
             p[3] = 255;
         }
         crate::app::automation::write_bmp(path, w, h, &px)?;

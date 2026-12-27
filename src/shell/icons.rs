@@ -226,18 +226,20 @@ unsafe fn read_bitmap(hbmp: HBITMAP) -> Option<IconImage> {
 /// Make pixels premultiplied: icons without alpha become opaque; straight
 /// alpha (a colour channel above alpha somewhere) is premultiplied.
 pub fn normalize_alpha(bgra: &mut [u8]) {
-    let any_alpha = bgra.chunks_exact(4).any(|p| p[3] != 0);
+    let any_alpha = bgra.as_chunks::<4>().0.iter().any(|p| p[3] != 0);
     if !any_alpha {
-        for p in bgra.chunks_exact_mut(4) {
+        for p in bgra.as_chunks_mut::<4>().0 {
             p[3] = 255;
         }
         return;
     }
     let straight = bgra
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .any(|p| p[0] > p[3] || p[1] > p[3] || p[2] > p[3]);
     if straight {
-        for p in bgra.chunks_exact_mut(4) {
+        for p in bgra.as_chunks_mut::<4>().0 {
             let a = u32::from(p[3]);
             for c in &mut p[..3] {
                 *c = ((u32::from(*c) * a + 127) / 255) as u8;

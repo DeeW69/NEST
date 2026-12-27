@@ -378,7 +378,13 @@ pub fn execute(line: &str) -> String {
             let path = rest.split_once(' ').map(|x| x.1).unwrap_or_default();
             match crate::shell::icons::extract(path, size) {
                 Some(img) => {
-                    let opaque = img.bgra.chunks_exact(4).filter(|p| p[3] > 0).count();
+                    let opaque = img
+                        .bgra
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .filter(|p| p[3] > 0)
+                        .count();
                     Ok(format!(
                         "{}x{} visible pixels={opaque}",
                         img.width, img.height
@@ -410,7 +416,7 @@ pub fn execute(line: &str) -> String {
             None => Err("usage: delete <id>".into()),
         },
         "desktop" => Ok(format!("{:?}", crate::shell::organize::desktop_dir())),
-        "save" => Ok(with_app(|app| app.save_now()).map_or("busy".into(), |r| r)),
+        "save" => Ok(with_app(|app| app.save_now()).unwrap_or("busy".into())),
         "theme" => Ok(crate::render::theme::describe()),
         "theme-set" => {
             use crate::render::theme::ThemeMode;
