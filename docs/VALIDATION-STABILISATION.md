@@ -125,4 +125,5 @@ archivés dans `C:\NEST-TEST\campagne-lot7-essai1\` et `campagne-lot7-essai2\`, 
 précédente dans `campagne-e6dd23c\`.
 
 N30N : [validation/N30N-office.md](validation/N30N-office.md) (méthode, essais, rapport brut,
-empreintes). Les fichiers de test sont restés sur le Bureau de N30N, dans `NEST-TEST-WORD`.
+empreintes). Le dossier de test `NEST-TEST-WORD` et ses deux fichiers ont été supprimés
+du Bureau de N30N après la validation, à la demande de l'utilisateur.
