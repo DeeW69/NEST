@@ -156,6 +156,19 @@ fn clamp_into(work: Rect, w: i32, h: i32, x: i32, y: i32) -> (i32, i32) {
     )
 }
 
+/// Intersection of two rectangles (`a` when they do not overlap).
+pub fn clip(a: Rect, b: Rect) -> Rect {
+    let x0 = a.x.max(b.x);
+    let y0 = a.y.max(b.y);
+    let x1 = a.right().min(b.right());
+    let y1 = a.bottom().min(b.bottom());
+    if x1 > x0 && y1 > y0 {
+        Rect::new(x0, y0, x1 - x0, y1 - y0)
+    } else {
+        a
+    }
+}
+
 /// Display whose work area contains the point, else the nearest one.
 pub fn screen_at(screens: &[Screen], x: i32, y: i32) -> usize {
     let dist = |r: &Rect| {

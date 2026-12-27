@@ -358,3 +358,36 @@ afficher le fond d'écran (essai `examples/eb_probe.rs`).
 **Limites.** Voir [DESKTOP-ENGINE.md](DESKTOP-ENGINE.md) (fonds animés recouverts, pas
 de mode transparent, non testé sous Explorer.exe ni sur deux écrans réels sur ce
 poste ; procédure : [TEST-DESKTOP-ENGINE.md](TEST-DESKTOP-ENGINE.md)).
+
+## D18 — Calque du bureau limité à la zone de travail (anomalie A1)
+
+**Constat (campagne PC-CLI01, Windows 11 standard, 22/12/2026).** La barre des tâches
+disparaît quand le calque du bureau NEST passe au premier plan (T02, T14, T17, T18,
+reproduction volontaire). Elle porte alors `topmost=False` et revient dès qu'une autre
+fenêtre est activée.
+
+**Cause.** Le calque était une fenêtre `WS_POPUP` de la taille exacte de l'écran
+(`rcMonitor`). Windows 11 prend une fenêtre au premier plan qui couvre tout un écran pour
+une application plein écran : la barre des tâches de cet écran perd son état
+« toujours visible », et « Ne pas déranger » automatique peut s'activer.
+
+**Décision.**
+
+- Chaque calque couvre la **zone de travail** de son écran (`rcWork`) : il ne recouvre
+  plus jamais une barre des tâches, quelle que soit sa position (bas, haut, gauche,
+  droite). Fonction pure `monitors::layer_rect`, testée.
+- Si la zone de travail est l'écran entier (barre masquée automatiquement, ou écran sans
+  barre), **1 pixel** reste libre sur le bord de la barre masquée
+  (`ABM_GETAUTOHIDEBAREX`), en bas s'il n'y en a pas : le calque n'est jamais une
+  fenêtre plein écran. Ce pixel montre le bureau du shell, dessous (même fond).
+- Le fond d'écran est composé pour l'écran entier, comme Windows, puis découpé à la
+  fenêtre du calque (`wallpaper::crop`) : il reste aligné avec ce que Windows montre
+  sous la barre. `Span` utilise l'union des écrans, pas celle des calques.
+- La grille des icônes reste la zone de travail (inchangée sauf pour le pixel libre).
+- Tout `WM_SETTINGCHANGE` ou `WM_DISPLAYCHANGE` programme une vérification (500 ms) :
+  le calque compare écrans, zones de travail, masquage et DPI, et ne se reconstruit
+  que si l'un d'eux a changé (barre déplacée, masquage activé, écran ajouté).
+
+**Rejeté.** `ITaskbarList2::MarkFullscreenWindow(FALSE)` (n'empêche pas la détection
+automatique) ; ne jamais prendre le premier plan (perte de la navigation au clavier) ;
+un nom de classe de bureau du shell (usurpation, et confusion avec l'ancre D1).

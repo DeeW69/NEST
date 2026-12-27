@@ -1622,12 +1622,9 @@ unsafe extern "system" fn main_wndproc(
         }
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
             let _ = SetTimer(hwnd, TIMER_RESCUE, 500, None);
-            // Displays or work area (taskbar) changed: rebuild the layer.
-            if msg == WM_DISPLAYCHANGE
-                || wparam.0 as u32 == windows::Win32::UI::WindowsAndMessaging::SPI_SETWORKAREA.0
-            {
-                let _ = SetTimer(hwnd, TIMER_LAYOUT, 500, None);
-            }
+            // Displays, work area, taskbar position or auto-hide may have
+            // changed: the layer compares and rebuilds only if needed (A1).
+            let _ = SetTimer(hwnd, TIMER_LAYOUT, 500, None);
             if msg == WM_SETTINGCHANGE {
                 // "ImmersiveColorSet" (app theme), SPI_SETHIGHCONTRAST and
                 // others: re-reading two registry values is cheap.

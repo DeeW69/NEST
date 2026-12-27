@@ -112,6 +112,81 @@ pub fn displays() -> Vec<Display> {
     out
 }
 
+/// Screen edge (taskbar position).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edge {
+    Left,
+    Top,
+    Right,
+    Bottom,
+}
+
+/// Window rectangle of the NEST desktop layer on a display (A1).
+///
+/// Windows 11 takes a foreground window that covers a whole display for a
+/// full-screen application: the taskbar loses its topmost state and
+/// disappears (and automatic "do not disturb" may start). The layer is
+/// therefore the display's *work area*: it never covers a taskbar. When
+/// the work area is the whole display (auto-hide taskbar, or no taskbar on
+/// that display) one pixel is left free on the auto-hide edge (bottom when
+/// there is none), so the layer is never a full-screen window either.
+pub fn layer_rect(monitor: Rect, work: Rect, autohide: &[Edge]) -> Rect {
+    let x0 = work.x.max(monitor.x);
+    let y0 = work.y.max(monitor.y);
+    let x1 = work.right().min(monitor.right());
+    let y1 = work.bottom().min(monitor.bottom());
+    let mut r = if x1 - x0 > 1 && y1 - y0 > 1 {
+        Rect::new(x0, y0, x1 - x0, y1 - y0)
+    } else {
+        monitor
+    };
+    if r == monitor {
+        match autohide.first().copied().unwrap_or(Edge::Bottom) {
+            Edge::Left => {
+                r.x += 1;
+                r.width -= 1;
+            }
+            Edge::Top => {
+                r.y += 1;
+                r.height -= 1;
+            }
+            Edge::Right => r.width -= 1,
+            Edge::Bottom => r.height -= 1,
+        }
+    }
+    r
+}
+
+/// Edges of `monitor` that hold an auto-hide taskbar (`ABM_GETAUTOHIDEBAREX`).
+pub fn autohide_edges(monitor: Rect) -> Vec<Edge> {
+    use windows::Win32::UI::Shell::{
+        SHAppBarMessage, ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETAUTOHIDEBAREX, APPBARDATA,
+    };
+    [
+        (ABE_BOTTOM, Edge::Bottom),
+        (ABE_TOP, Edge::Top),
+        (ABE_LEFT, Edge::Left),
+        (ABE_RIGHT, Edge::Right),
+    ]
+    .into_iter()
+    .filter(|(abe, _)| {
+        let mut data = APPBARDATA {
+            cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+            uEdge: *abe,
+            rc: RECT {
+                left: monitor.x,
+                top: monitor.y,
+                right: monitor.right(),
+                bottom: monitor.bottom(),
+            },
+            ..Default::default()
+        };
+        unsafe { SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &mut data) != 0 }
+    })
+    .map(|(_, e)| e)
+    .collect()
+}
+
 /// If the title bar of `rect` is not reachable on any monitor (less than
 /// `min_visible` pixels wide / tall visible), return a new position inside the
 /// primary work area (size kept, clamped to fit). Otherwise `None`.
@@ -150,6 +225,46 @@ mod tests {
         MonitorArea {
             work: Rect::new(0, 0, 1920, 1040),
             primary: true,
+        }
+    }
+
+    #[test]
+    fn layer_is_the_work_area_and_never_full_screen() {
+        let m = Rect::new(0, 0, 1920, 1080);
+        // Taskbar at the bottom: the work area.
+        let work = Rect::new(0, 0, 1920, 1032);
+        assert_eq!(layer_rect(m, work, &[]), work);
+        // Taskbar at the top or on the left.
+        let top = Rect::new(0, 48, 1920, 1032);
+        assert_eq!(layer_rect(m, top, &[]), top);
+        let left = Rect::new(62, 0, 1858, 1080);
+        assert_eq!(layer_rect(m, left, &[]), left);
+        // Auto-hide (work area = display): one pixel free on that edge.
+        assert_eq!(
+            layer_rect(m, m, &[Edge::Bottom]),
+            Rect::new(0, 0, 1920, 1079)
+        );
+        assert_eq!(layer_rect(m, m, &[Edge::Top]), Rect::new(0, 1, 1920, 1079));
+        assert_eq!(layer_rect(m, m, &[Edge::Left]), Rect::new(1, 0, 1919, 1080));
+        assert_eq!(
+            layer_rect(m, m, &[Edge::Right]),
+            Rect::new(0, 0, 1919, 1080)
+        );
+        // No taskbar on this display: never full screen either.
+        assert_eq!(layer_rect(m, m, &[]), Rect::new(0, 0, 1920, 1079));
+        // Secondary display with negative coordinates.
+        let s = Rect::new(-1280, -200, 1280, 1024);
+        let sw = Rect::new(-1280, -200, 1280, 984);
+        assert_eq!(layer_rect(s, sw, &[]), sw);
+        // Invalid work area: the display, minus one pixel.
+        assert_eq!(
+            layer_rect(m, Rect::new(5000, 0, 10, 10), &[]),
+            Rect::new(0, 0, 1920, 1079)
+        );
+        for r in [layer_rect(m, m, &[]), layer_rect(m, work, &[])] {
+            assert!(
+                !(r.x <= m.x && r.y <= m.y && r.right() >= m.right() && r.bottom() >= m.bottom())
+            );
         }
     }
 

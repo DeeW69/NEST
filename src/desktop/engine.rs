@@ -7,6 +7,12 @@
 //! the containers. The shell is never modified: no attribute, no setting,
 //! no injection, no file moved. Its desktop is only covered.
 //!
+//! Each window covers the display's *work area*, never the whole display
+//! (A1): a foreground window covering a display is taken by Windows 11 for
+//! a full-screen application and the taskbar hides. The wallpaper is
+//! composed for the whole display and cut to the window, so it lines up
+//! with what Windows shows under the taskbar.
+//!
 //! Recovery is structural: the layer exists only while NEST runs. If NEST
 //! quits, crashes or is uninstalled, its windows vanish with the process
 //! and the shell's own desktop, with every icon, is visible again. Nothing
@@ -92,8 +98,11 @@ const INCOMING_WINDOW: Duration = Duration::from_secs(15);
 
 struct Layer {
     hwnd: HWND,
-    /// Display area, screen pixels.
+    /// Window area, screen pixels: the display's work area, never the
+    /// whole display (see [`super::monitors::layer_rect`], A1).
     rect: Rect,
+    /// Whole display, screen pixels (wallpaper composition).
+    monitor: Rect,
     screen: Screen,
     surface: Surface,
     wallpaper: Vec<u8>,
@@ -319,6 +328,30 @@ pub fn on_icons_ready() {
 /// are kept; icons of a missing display are placed on the others.
 pub fn on_display_change() {
     let rebuilt = with(|e| {
+        // Nothing changed (any WM_SETTINGCHANGE schedules this check):
+        // keep the windows.
+        let wanted: Vec<(String, Rect, Rect, u32)> = super::monitors::displays()
+            .iter()
+            .map(|d| {
+                let r = super::monitors::layer_rect(
+                    d.rect,
+                    d.work,
+                    &super::monitors::autohide_edges(d.rect),
+                );
+                (d.device.clone(), d.rect, r, d.dpi)
+            })
+            .collect();
+        let current: Vec<(String, Rect, Rect, u32)> = e
+            .layers
+            .iter()
+            .map(|l| {
+                let dpi = (l.screen.scale * 96.0).round() as u32;
+                (l.screen.device.clone(), l.monitor, l.rect, dpi)
+            })
+            .collect();
+        if wanted == current {
+            return false;
+        }
         for l in &e.layers {
             destroy_layer(l.hwnd);
         }
@@ -338,8 +371,9 @@ pub fn on_display_change() {
                 .collect::<Vec<_>>()
                 .join("; ")
         );
+        true
     });
-    if rebuilt.is_some() {
+    if rebuilt == Some(true) {
         app::restack_all();
         show_pending();
     }
@@ -413,16 +447,18 @@ pub fn put_at(targets: &[String], x: i32, y: i32) {
     });
 }
 
+/// Union of the displays (not of the layer windows): `Span` wallpapers.
 fn virtual_screen(layers: &[Layer]) -> Rect {
     let mut r = layers
         .first()
-        .map(|l| l.rect)
+        .map(|l| l.monitor)
         .unwrap_or(Rect::new(0, 0, 1, 1));
     for l in layers {
-        let x1 = (r.x + r.width).max(l.rect.x + l.rect.width);
-        let y1 = (r.y + r.height).max(l.rect.y + l.rect.height);
-        r.x = r.x.min(l.rect.x);
-        r.y = r.y.min(l.rect.y);
+        let m = l.monitor;
+        let x1 = (r.x + r.width).max(m.x + m.width);
+        let y1 = (r.y + r.height).max(m.y + m.height);
+        r.x = r.x.min(m.x);
+        r.y = r.y.min(m.y);
         r.width = x1 - r.x;
         r.height = y1 - r.y;
     }
@@ -459,16 +495,18 @@ impl Engine {
         }
         let instance = app::instance();
         for d in &displays {
+            let autohide = super::monitors::autohide_edges(d.rect);
+            let rect = super::monitors::layer_rect(d.rect, d.work, &autohide);
             let hwnd = unsafe {
                 CreateWindowExW(
                     WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                     CLASS,
                     w!("NEST desktop"),
                     WS_POPUP,
-                    d.rect.x,
-                    d.rect.y,
-                    d.rect.width,
-                    d.rect.height,
+                    rect.x,
+                    rect.y,
+                    rect.width,
+                    rect.height,
                     None,
                     None,
                     instance,
@@ -477,12 +515,21 @@ impl Engine {
             }
             .map_err(|e| format!("fenêtre du bureau NEST : {e}"))?;
             register_drop(hwnd, &self.dirs[0]);
+            tracing::info!(
+                "desktop layer window on {}: {:?} (display {:?}, work area {:?}, auto-hide {:?})",
+                d.device,
+                rect,
+                d.rect,
+                d.work,
+                autohide
+            );
             self.layers.push(Layer {
                 hwnd,
-                rect: d.rect,
+                rect,
+                monitor: d.rect,
                 screen: Screen {
                     device: d.device.clone(),
-                    work: d.work,
+                    work: placement::clip(d.work, rect),
                     scale: d.dpi as f32 / 96.0,
                     primary: d.primary,
                 },
@@ -498,10 +545,13 @@ impl Engine {
         Ok(())
     }
 
+    /// Composed for the whole display (same picture as Windows), then cut
+    /// to the layer's window area.
     fn compose_wallpapers(&mut self) {
         let virt = virtual_screen(&self.layers);
         for l in &mut self.layers {
-            l.wallpaper = wallpaper::compose(l.rect, virt, &wallpaper::setting_for(l.rect));
+            let full = wallpaper::compose(l.monitor, virt, &wallpaper::setting_for(l.monitor));
+            l.wallpaper = wallpaper::crop(&full, l.monitor, l.rect);
         }
     }
 
@@ -1600,6 +1650,36 @@ pub fn automation(args: &str) -> Result<String, String> {
             .map(|d| format!("{} {:?} work={:?} dpi={} primary={}", d.device, d.rect, d.work, d.dpi, d.primary))
             .collect::<Vec<_>>()
             .join("\n")),
+        Some("layers") => with(|e| {
+            // layers: window rectangle of each layer (A1: never a display).
+            e.layers
+                .iter()
+                .map(|l| {
+                    let mut r = windows::Win32::Foundation::RECT::default();
+                    unsafe {
+                        let _ = GetWindowRect(l.hwnd, &mut r);
+                    }
+                    format!(
+                        "{} window={},{},{},{} display={},{},{},{} work={},{},{},{}",
+                        l.screen.device,
+                        r.left,
+                        r.top,
+                        r.right - r.left,
+                        r.bottom - r.top,
+                        l.monitor.x,
+                        l.monitor.y,
+                        l.monitor.width,
+                        l.monitor.height,
+                        l.screen.work.x,
+                        l.screen.work.y,
+                        l.screen.work.width,
+                        l.screen.work.height
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .ok_or_else(off),
         _ => Err("usage: layer-ctl spots|stats|key <vk> [ctrl] [shift]|band x0 y0 x1 y1|click x y [ctrl]|drag <path> x y|drop-at x y|snap on|off|arrange|rename <path>|<name>|wallpaper-check|displays".into()),
     }
 }

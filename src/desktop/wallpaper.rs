@@ -342,6 +342,35 @@ pub fn compose(monitor: Rect, virtual_screen: Rect, setting: &Setting) -> Vec<u8
     out
 }
 
+/// The part `to` (screen pixels, inside `from`) of a BGRA picture that
+/// covers `from`. The layer is the work area of a display, its wallpaper
+/// is composed for the whole display (as Windows shows it) then cut.
+pub fn crop(px: &[u8], from: Rect, to: Rect) -> Vec<u8> {
+    if to == from {
+        return px.to_vec();
+    }
+    let (w, h) = (to.width.max(0), to.height.max(0));
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        let sy = to.y + y - from.y;
+        if sy < 0 || sy >= from.height {
+            continue;
+        }
+        for x in 0..w {
+            let sx = to.x + x - from.x;
+            if sx < 0 || sx >= from.width {
+                continue;
+            }
+            let s = ((sy * from.width + sx) * 4) as usize;
+            let d = ((y * w + x) * 4) as usize;
+            if let Some(p) = px.get(s..s + 4) {
+                out[d..d + 4].copy_from_slice(p);
+            }
+        }
+    }
+    out
+}
+
 /// Copy `img` (size of `d`) placed at `d` into `out` (covers `monitor`),
 /// clipped; pixels are made opaque.
 fn blit(out: &mut [u8], monitor: Rect, img: &[u8], d: Rect) {
@@ -414,5 +443,25 @@ mod tests {
         let px = compose(Rect::new(0, 0, 2, 2), Rect::new(0, 0, 2, 2), &s);
         // No picture: the background colour alone (BGRA).
         assert!(px.chunks(4).all(|p| p == [0, 0, 255, 255]));
+    }
+
+    #[test]
+    fn crop_keeps_the_screen_position_of_each_pixel() {
+        // 3x3 display at (-3, 10): pixel value = its index.
+        let from = Rect::new(-3, 10, 3, 3);
+        let px: Vec<u8> = (0..9u8).flat_map(|i| [i, i, i, 255]).collect();
+        assert_eq!(crop(&px, from, from), px);
+        // Work area: the top two rows (taskbar at the bottom).
+        let top = crop(&px, from, Rect::new(-3, 10, 3, 2));
+        assert_eq!(
+            top.chunks(4).map(|p| p[0]).collect::<Vec<_>>(),
+            vec![0, 1, 2, 3, 4, 5]
+        );
+        // Taskbar on the left: the last two columns.
+        let right = crop(&px, from, Rect::new(-2, 10, 2, 3));
+        assert_eq!(
+            right.chunks(4).map(|p| p[0]).collect::<Vec<_>>(),
+            vec![1, 2, 4, 5, 7, 8]
+        );
     }
 }
